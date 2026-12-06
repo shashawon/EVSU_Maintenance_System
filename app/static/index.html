@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EVSU Maintenance System</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="seal">EVSU</span><span>EVSU Maintenance System</span></div>
+    <div id="user-area"></div>
+  </header>
+  <main class="container">
+    <section id="auth-view" class="auth-grid">
+      <div class="hero">
+        <p class="eyebrow">EASTERN VISAYAS STATE UNIVERSITY</p>
+        <h1>Campus Maintenance<br>Request System</h1>
+        <p>Report campus maintenance concerns, monitor progress, and keep our facilities in good condition.</p>
+      </div>
+      <div class="panel">
+        <div class="tabs">
+          <button class="tab active" data-tab="login">Sign In</button>
+          <button class="tab" data-tab="register">Student Sign Up</button>
+          <button class="tab" data-tab="verify">Verify Email</button>
+        </div>
+        <form id="login-form" class="form tab-panel">
+          <h2>Welcome back</h2>
+          <label>EVSU Email<input name="username" type="email" placeholder="firstname.lastname@evsu.edu.ph" required></label>
+          <label>Password<input name="password" type="password" required></label>
+          <button class="primary">Sign In</button>
+          <button type="button" class="link-button" id="forgot-button">Forgot password?</button>
+          <a class="google" href="/auth/google">Continue with Google</a>
+        </form>
+        <form id="register-form" class="form tab-panel hidden">
+          <h2>Create student account</h2>
+          <div class="two"><label>First name<input name="first_name" required></label><label>Last name<input name="last_name" required></label></div>
+          <label>EVSU Email<input name="email" type="email" placeholder="firstname.lastname@evsu.edu.ph" required></label>
+          <label>Password<input name="password" type="password" minlength="8" required></label>
+          <div class="two"><label>Student number<input name="student_number"></label><label>Course<input name="course" placeholder="BSIT"></label></div>
+          <label>Year level<input name="year_level" placeholder="1st Year"></label>
+          <button class="primary">Create Account</button>
+        </form>
+        <form id="verify-form" class="form tab-panel hidden">
+          <h2>Email verification</h2>
+          <label>EVSU Email<input name="email" type="email" required></label>
+          <label>Four-digit code<input name="code" inputmode="numeric" maxlength="4" required></label>
+          <button class="primary">Verify Account</button>
+        </form>
+        <p id="auth-message" class="message"></p>
+      </div>
+    </section>
+    <section id="app-view" class="app-layout hidden">
+      <aside class="sidebar">
+        <div class="profile-mini"><div class="avatar" id="avatar">U</div><b id="side-name">User</b><small id="side-role"></small></div>
+        <nav id="navigation"></nav>
+        <button id="logout-button" class="logout">↪ Log Out</button>
+      </aside>
+      <section class="content">
+        <div class="welcome"><div><p class="eyebrow">EVSU MAINTENANCE PORTAL</p><h1 id="page-title">Dashboard</h1><p id="page-subtitle">Manage maintenance requests.</p></div><span class="role-pill" id="role-pill"></span></div>
+        <div id="dashboard-cards" class="cards"></div>
+        <div id="main-content"></div>
+      </section>
+    </section>
+  </main>
+  <div id="toast" class="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

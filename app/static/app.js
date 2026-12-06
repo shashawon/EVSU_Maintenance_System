@@ -1,0 +1,489 @@
+let token = localStorage.getItem("evsu_token");
+let currentUser = null;
+let currentRequests = [];
+const $ = (id) => document.getElementById(id);
+const roleLabels = {
+  student: "Student",
+  department_secretary: "Department Secretary",
+  maintenance_secretary: "Maintenance Secretary",
+  maintenance_staff: "Maintenance Staff",
+};
+async function api(path, options = {}) {
+  const headers = options.headers || {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (
+    !(options.body instanceof FormData) &&
+    options.body &&
+    typeof options.body !== "string"
+  ) {
+    headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(options.body);
+  }
+  const response = await fetch(path, { ...options, headers });
+  const data = await response
+    .json()
+    .catch(() => ({ detail: "Unexpected server response" }));
+  if (!response.ok) throw new Error(data.detail || "Request failed");
+  return data;
+}
+function toast(message) {
+  $("toast").textContent = message;
+  $("toast").style.display = "block";
+  setTimeout(() => ($("toast").style.display = "none"), 3500);
+}
+function showMessage(message) {
+  $("auth-message").textContent = message;
+}
+function activateTab(tab) {
+  document
+    .querySelectorAll(".tab")
+    .forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  document
+    .querySelectorAll(".tab-panel")
+    .forEach((p) => p.classList.add("hidden"));
+  $(`${tab}-form`).classList.remove("hidden");
+}
+document
+  .querySelectorAll(".tab")
+  .forEach((b) =>
+    b.addEventListener("click", () => activateTab(b.dataset.tab)),
+  );
+$("register-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  try {
+    const r = await api("/auth/register", { method: "POST", body: data });
+    showMessage(r.message);
+    activateTab("verify");
+    $("verify-form").elements.email.value = data.email;
+  } catch (err) {
+    showMessage(err.message);
+  }
+});
+$("verify-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  try {
+    const r = await api("/auth/verify", { method: "POST", body: data });
+    showMessage(r.message);
+    activateTab("login");
+  } catch (err) {
+    showMessage(err.message);
+  }
+});
+$("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = new FormData(e.target);
+  const body = new URLSearchParams({
+    username: form.get("username"),
+    password: form.get("password"),
+  });
+  try {
+    const r = await fetch("/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail);
+    token = data.access_token;
+    localStorage.setItem("evsu_token", token);
+    await loadApp();
+  } catch (err) {
+    showMessage(err.message);
+  }
+});
+$("forgot-button").addEventListener("click", async () => {
+  const email = $("login-form").elements.username.value;
+  if (!email) {
+    showMessage("Enter your email first.");
+    return;
+  }
+  try {
+    const r = await api("/auth/forgot-password", {
+      method: "POST",
+      body: { email },
+    });
+    showMessage(
+      r.message + " Use the reset endpoint in /docs to complete the reset.",
+    );
+  } catch (err) {
+    showMessage(err.message);
+  }
+});
+$("logout-button").addEventListener("click", () => {
+  localStorage.removeItem("evsu_token");
+  token = null;
+  location.reload();
+});
+async function loadApp() {
+  try {
+    currentUser = await api("/users/me");
+    $("auth-view").classList.add("hidden");
+    $("app-view").classList.remove("hidden");
+    $("side-name").textContent = currentUser.name;
+    $("avatar").textContent = currentUser.first_name[0].toUpperCase();
+    $("side-role").textContent = roleLabels[currentUser.role];
+    $("role-pill").textContent = roleLabels[currentUser.role];
+    $("user-area").textContent = currentUser.name;
+    buildNavigation();
+    await showPage("Dashboard");
+  } catch (e) {
+    localStorage.removeItem("evsu_token");
+    token = null;
+    $("auth-view").classList.remove("hidden");
+    $("app-view").classList.add("hidden");
+  }
+}
+function buildNavigation() {
+  const common = ["Dashboard", "Requests", "Notifications", "Profile"];
+  const nav = $("navigation");
+  nav.innerHTML = "";
+  common.forEach((name) => {
+    const b = document.createElement("button");
+    b.className = "nav-btn";
+    b.textContent = name;
+    b.onclick = () => showPage(name);
+    nav.appendChild(b);
+  });
+  if (currentUser.role === "maintenance_secretary") {
+    ["Users", "Reports", "History"].forEach((name) => {
+      const b = document.createElement("button");
+      b.className = "nav-btn";
+      b.textContent = name;
+      b.onclick = () => showPage(name);
+      nav.appendChild(b);
+    });
+  }
+}
+function setActiveNav(name) {
+  document
+    .querySelectorAll(".nav-btn")
+    .forEach((b) => b.classList.toggle("active", b.textContent === name));
+}
+async function showPage(name) {
+  setActiveNav(name);
+  $("page-title").textContent = name;
+  $("page-subtitle").textContent = `${roleLabels[currentUser.role]} portal`;
+  const main = $("main-content");
+  main.innerHTML = "";
+  $("dashboard-cards").innerHTML = "";
+  if (name === "Dashboard") {
+    await dashboard();
+    return;
+  }
+  if (name === "Requests") {
+    await requestsPage();
+    return;
+  }
+  if (name === "Notifications") {
+    await notificationsPage();
+    return;
+  }
+  if (name === "Profile") {
+    profilePage();
+    return;
+  }
+  if (name === "Users") {
+    await usersPage();
+    return;
+  }
+  if (name === "Reports") {
+    await reportsPage();
+    return;
+  }
+  if (name === "History") {
+    await requestsPage(true);
+    return;
+  }
+}
+async function dashboard() {
+  currentRequests = await api("/requests");
+  const counts = {
+    total: currentRequests.length,
+    pending: currentRequests.filter(
+      (r) => !["resolved", "rejected"].includes(r.status),
+    ).length,
+    in_progress: currentRequests.filter((r) => r.status === "in_progress")
+      .length,
+    resolved: currentRequests.filter((r) => r.status === "resolved").length,
+  };
+  const cards = [
+    ["Total Requests", counts.total],
+    ["Pending / Active", counts.pending],
+    ["In Progress", counts.in_progress],
+    ["Resolved", counts.resolved],
+  ];
+  $("dashboard-cards").innerHTML = cards
+    .map(
+      (c) =>
+        `<div class="card"><small>${c[0]}</small><strong>${c[1]}</strong></div>`,
+    )
+    .join("");
+  const intro =
+    currentUser.role === "student"
+      ? "Report campus maintenance issues and track your requests."
+      : currentUser.role === "department_secretary"
+        ? "Review department concerns and confirm resources."
+        : currentUser.role === "maintenance_staff"
+          ? "View assigned work and report maintenance progress."
+          : "Monitor requests, assign personnel, and verify completed work.";
+  $("page-subtitle").textContent = intro;
+  $("main-content").innerHTML =
+    `<div class="section-head"><h2>Recent Requests</h2>${["student", "department_secretary"].includes(currentUser.role) ? '<button class="primary" id="new-request">+ Submit Request</button>' : ""}</div><div id="request-table"></div>`;
+  if ($("new-request")) $("new-request").onclick = requestForm;
+  renderRequestTable(currentRequests.slice(0, 8));
+}
+async function requestsPage(historyOnly = false) {
+  currentRequests = await api("/requests");
+  if (historyOnly)
+    currentRequests = currentRequests.filter((r) => r.status === "resolved");
+  $("main-content").innerHTML =
+    `<div class="section-head"><h2>${historyOnly ? "Completed Maintenance History" : "Maintenance Requests"}</h2>${["student", "department_secretary"].includes(currentUser.role) ? '<button class="primary" id="new-request">+ Submit Request</button>' : ""}</div><div id="request-table"></div>`;
+  if ($("new-request")) $("new-request").onclick = requestForm;
+  renderRequestTable(currentRequests);
+}
+function renderRequestTable(rows) {
+  if (!rows.length) {
+    $("request-table").innerHTML =
+      '<div class="empty card">No maintenance requests found.</div>';
+    return;
+  }
+  $("request-table").innerHTML =
+    `<div class="table-wrap"><table><thead><tr><th>Request ID</th><th>Description</th><th>Location</th><th>Submitted by</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows.map((r) => `<tr><td><b>${r.request_code}</b></td><td>${escapeHtml(r.description)}</td><td>${escapeHtml(r.location)}</td><td>${escapeHtml(r.submitter)}</td><td><span class="status ${r.status}">${r.status.replaceAll("_", " ")}</span></td><td><button class="action" onclick="viewRequest(${r.id})">View</button></td></tr>`).join("")}</tbody></table></div>`;
+}
+function requestForm() {
+  $("main-content").innerHTML =
+    `<div class="section-head"><h2>Submit Maintenance Request</h2></div><form id="request-form" class="inline-form">
+  <label>Request type<select name="request_type" required><option value="">Select type</option><option>Electrical</option><option>Plumbing</option><option>Repair and Maintenance</option><option>Cleaning</option><option>Other</option></select></label>
+  <label>Location<input name="location" placeholder="Building / room / area" required></label>
+  <label class="wide">Description<textarea name="description" rows="4" required></textarea></label>
+  <label class="wide">Additional details<textarea name="additional_details" rows="2"></textarea></label>
+  <label class="wide">Attach photo (optional)<input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp"></label>
+  <button class="primary">Submit Request</button></form>`;
+  $("request-form").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api("/requests", { method: "POST", body: new FormData(e.target) });
+      toast("Request submitted");
+      await dashboard();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+}
+async function viewRequest(id) {
+  const r = await api(`/requests/${id}`);
+  let actions = "";
+  if (currentUser.role === "department_secretary")
+    actions = `<div class="section-head"><h3>Department Review</h3></div><form id="dept-form" class="inline-form"><label>Budget available?<select name="budget_available"><option value="">Not specified</option><option value="true">Yes</option><option value="false">No</option></select></label><label>Materials available?<select name="materials_available"><option value="">Not specified</option><option value="true">Yes</option><option value="false">No</option></select></label><label class="wide">Remarks<textarea name="department_remarks"></textarea></label><button class="primary">Forward to Maintenance</button></form>`;
+  if (currentUser.role === "maintenance_secretary")
+    actions = `<div class="section-head"><h3>Maintenance Decision</h3></div><div class="toolbar"><button class="primary" onclick="decision(${r.id},'approve')">Approve</button><button class="action" onclick="decision(${r.id},'reject')">Reject</button><button class="action" onclick="assignStaff(${r.id})">Assign Staff</button><button class="action" onclick="verifyDone(${r.id},true)">Verify Completion</button><button class="action" onclick="verifyDone(${r.id},false)">Return for Rework</button></div>`;
+  if (currentUser.role === "maintenance_staff")
+    actions = `<div class="section-head"><h3>Work Update</h3></div><div class="toolbar"><button class="primary" onclick="staffStatus(${r.id},'in_progress')">Start Work</button><button class="action" onclick="staffStatus(${r.id},'awaiting_verification')">Submit for Verification</button></div>`;
+  $("main-content").innerHTML =
+    `<button class="action" onclick="showPage('Requests')">← Back to Requests</button><div class="detail-card"><h2>${r.request_code} <span class="status ${r.status}">${r.status.replaceAll("_", " ")}</span></h2><p><b>Submitted by:</b> ${escapeHtml(r.submitter)}</p><p><b>Type:</b> ${escapeHtml(r.request_type)} &nbsp; <b>Location:</b> ${escapeHtml(r.location)}</p><p><b>Description:</b> ${escapeHtml(r.description)}</p><p><b>Additional details:</b> ${escapeHtml(r.additional_details || "None")}</p><p><b>Department remarks:</b> ${escapeHtml(r.department_remarks || "None")}</p><p><b>Rejection reason:</b> ${escapeHtml(r.rejection_reason || "None")}</p><p><b>Attachments:</b> ${r.attachments.map((a) => `<a href="${a.url}" target="_blank">${escapeHtml(a.name)}</a>`).join(" · ") || "None"}</p><form id="progress-upload" class="toolbar"><input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" required><button class="action">Upload progress photo</button></form></div><div class="detail-card"><h3>Progress Timeline</h3>${r.history.map((h) => `<p>● <b>${h.new_status.replaceAll("_", " ")}</b> <span class="muted">${h.changed_at ? new Date(h.changed_at).toLocaleString() : ""}</span><br><small>${escapeHtml(h.remarks || "")}</small></p>`).join("")}</div><div class="detail-card">${actions}</div>`;
+  $("progress-upload").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api(`/requests/${r.id}/upload`, {
+        method: "POST",
+        body: new FormData(e.target),
+      });
+      toast("Photo uploaded");
+      viewRequest(r.id);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  if ($("dept-form"))
+    $("dept-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const data = {
+        budget_available:
+          f.get("budget_available") === ""
+            ? null
+            : f.get("budget_available") === "true",
+        materials_available:
+          f.get("materials_available") === ""
+            ? null
+            : f.get("materials_available") === "true",
+        department_remarks: f.get("department_remarks"),
+      };
+      try {
+        await api(`/requests/${r.id}/department-review`, {
+          method: "POST",
+          body: data,
+        });
+        toast("Request forwarded");
+        viewRequest(r.id);
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+}
+async function decision(id, decision) {
+  let reason = "";
+  if (decision === "reject") {
+    reason = prompt("Reason for rejection:") || "";
+    if (!reason) return;
+  }
+  try {
+    await api(`/requests/${id}/decision`, {
+      method: "POST",
+      body: { decision, reason },
+    });
+    toast("Decision saved");
+    viewRequest(id);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+async function assignStaff(id) {
+  try {
+    const users = await api("/users");
+    const staff = users.filter((u) => u.role === "maintenance_staff");
+    if (!staff.length) {
+      toast("Create a maintenance staff account first in Users.");
+      return;
+    }
+    const chosen = prompt(
+      "Enter staff profile ID. Available staff: " +
+        staff
+          .map((u) => `${u.name} (profile ID: ${u.staff_profile_id})`)
+          .join(", "),
+    );
+    if (!chosen) return;
+    await api(`/requests/${id}/assign`, {
+      method: "POST",
+      body: { staff_profile_id: Number(chosen) },
+    });
+    toast("Staff assigned");
+    viewRequest(id);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+async function staffStatus(id, status) {
+  const remarks = prompt("Work remarks (optional):") || "";
+  try {
+    await api(`/requests/${id}/staff-update`, {
+      method: "POST",
+      body: { status, remarks },
+    });
+    toast("Work updated");
+    viewRequest(id);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+async function verifyDone(id, approved) {
+  const remarks =
+    prompt(approved ? "Verification remarks:" : "Reason for returning work:") ||
+    "";
+  try {
+    await api(
+      `/requests/${id}/verify-completion?approved=${approved}&remarks=${encodeURIComponent(remarks)}`,
+      { method: "POST" },
+    );
+    toast("Verification saved");
+    viewRequest(id);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+async function notificationsPage() {
+  const rows = await api("/notifications");
+  $("main-content").innerHTML =
+    `<div class="section-head"><h2>Notifications</h2><button class="action" id="read-all">Mark all as read</button></div>${rows.length ? rows.map((n) => `<div class="detail-card"><b>${escapeHtml(n.title)}</b><p>${escapeHtml(n.message)}</p><small class="muted">${n.created_at ? new Date(n.created_at).toLocaleString() : ""}</small>${!n.is_read ? ` <button class="action" onclick="markRead(${n.id})">Mark read</button>` : ""}</div>`).join("") : '<div class="empty card">You are all caught up.</div>'}`;
+  $("read-all").onclick = async () => {
+    await api("/notifications/read-all", { method: "POST" });
+    notificationsPage();
+  };
+}
+async function markRead(id) {
+  await api(`/notifications/${id}/read`, { method: "POST" });
+  notificationsPage();
+}
+function profilePage() {
+  $("main-content").innerHTML =
+    `<div class="detail-card"><h2>${escapeHtml(currentUser.name)}</h2><p>${escapeHtml(currentUser.email)}</p><p><b>Role:</b> ${roleLabels[currentUser.role]}</p><p><b>Account status:</b> Verified</p><h3>Profile details</h3><pre>${escapeHtml(JSON.stringify(currentUser.profile, null, 2))}</pre></div>`;
+}
+async function usersPage() {
+  const rows = await api("/users");
+  $("main-content").innerHTML =
+    `<div class="section-head"><h2>Account Management</h2></div><form id="user-form" class="inline-form"><label>First name<input name="first_name" required></label><label>Last name<input name="last_name" required></label><label>Email<input name="email" type="email" required></label><label>Temporary password<input name="password" type="password" minlength="8" required></label><label>Role<select name="role"><option value="department_secretary">Department Secretary</option><option value="maintenance_staff">Maintenance Staff</option></select></label><label>Department / Specialization<input name="department_name" placeholder="e.g. BSIT / Electrical"></label><label>Contact number<input name="contact_number"></label><button class="primary">Create Account</button></form><div class="section-head"><h2>Users</h2></div><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Verified</th><th>Active</th></tr></thead><tbody>${rows.map((u) => `<tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td>${u.role}</td><td>${u.is_verified}</td><td>${u.is_active}</td></tr>`).join("")}</tbody></table></div>`;
+  $("user-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target));
+    try {
+      await api("/users/staff", {
+        method: "POST",
+        body: {
+          ...d,
+          department_name:
+            d.role === "department_secretary" ? d.department_name : null,
+          specialization:
+            d.role === "maintenance_staff" ? d.department_name : null,
+        },
+      });
+      toast("Account created");
+      usersPage();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+}
+async function reportsPage() {
+  const s = await api("/reports/summary");
+  const now = new Date();
+  $("main-content").innerHTML =
+    `<div class="cards"><div class="card"><small>Total requests</small><strong>${s.total_requests}</strong></div>${Object.entries(
+      s.by_status,
+    )
+      .map(
+        ([k, v]) =>
+          `<div class="card"><small>${k.replaceAll("_", " ")}</small><strong>${v}</strong></div>`,
+      )
+      .join(
+        "",
+      )}</div><div class="detail-card"><h2>Monthly Accomplishment Report</h2><div class="toolbar"><select id="report-month">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === now.getMonth() + 1 ? "selected" : ""}>${new Date(2000, i, 1).toLocaleString("en", { month: "long" })}</option>`).join("")}</select><input id="report-year" type="number" value="${now.getFullYear()}"><button class="primary" onclick="downloadReport('pdf')">Download PDF</button><button class="action" onclick="downloadReport('docx')">Download DOCX</button></div></div>`;
+}
+async function downloadReport(type) {
+  try {
+    const month = $("report-month").value,
+      year = $("report-year").value;
+    const response = await fetch(
+      `/reports/monthly.${type}?month=${month}&year=${year}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (!response.ok)
+      throw new Error((await response.json()).detail || "Download failed");
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `evsu_report_${year}_${month}.${type}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+function escapeHtml(value) {
+  return String(value ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+}
+const params = new URLSearchParams(location.search);
+if (params.has("google_token")) {
+  token = params.get("google_token");
+  localStorage.setItem("evsu_token", token);
+  history.replaceState({}, document.title, "/");
+}
+if (token) loadApp();

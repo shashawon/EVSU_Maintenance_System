@@ -1,0 +1,139 @@
+# EVSU Maintenance System
+
+A beginner-friendly campus maintenance request management system using:
+
+- Python + FastAPI
+- HTML, CSS, JavaScript
+- PostgreSQL + SQLAlchemy
+- Email verification codes
+- Optional Google OAuth
+- Role-based access for Student, Department Secretary, Maintenance Secretary, and Maintenance Staff
+- Request tracking, assignments, notifications, photo uploads, reports (PDF/DOCX), and maintenance history
+
+## 1. Requirements
+
+Install Python 3.10+, PostgreSQL, pgAdmin 4, and VS Code.
+
+## 2. Create the database
+
+In pgAdmin, create a database named:
+
+`evsu_maintenance_db`
+
+## 3. Setup
+
+Open this project folder in VS Code.
+
+PowerShell:
+
+```powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+Edit `.env` and set your PostgreSQL password. Change the bootstrap account password before using the system.
+
+## 4. Run
+
+```powershell
+uvicorn app.main:app --reload
+```
+
+Open:
+
+- App: http://127.0.0.1:8000
+- API documentation: http://127.0.0.1:8000/docs
+- Health check: http://127.0.0.1:8000/api/health
+
+The first startup creates the database tables and a bootstrap Maintenance Secretary account using the values in `.env`.
+
+Default bootstrap email and password are in `.env.example`. Change them immediately. The bootstrap account is a local development convenience; do not use a predictable password in production.
+
+## 5. First-time login
+
+Use the bootstrap Maintenance Secretary credentials configured in `.env`.
+
+From the Maintenance Secretary dashboard > Users, create:
+- Department Secretary accounts
+- Maintenance Staff accounts
+
+Students create their own accounts through Student Sign Up. They must verify their email before signing in.
+
+## 6. Email verification
+
+If SMTP is configured in `.env`, the four-digit code is sent by email. If SMTP is not configured, the code is printed in the terminal running Uvicorn. This is intended for local development only.
+
+Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, and SMTP_FROM for email delivery.
+
+## 7. Google OAuth (optional)
+
+Create OAuth credentials in Google Cloud Console. Add:
+- GOOGLE_CLIENT_ID
+- GOOGLE_CLIENT_SECRET
+- GOOGLE_REDIRECT_URI=http://127.0.0.1:8000/auth/google/callback
+
+Add the exact redirect URI to your Google OAuth client configuration. Google sign-in only accepts verified EVSU institutional email addresses matching firstname.lastname@evsu.edu.ph.
+
+## 8. Important development notes
+
+- The `.env` file contains secrets. Never commit it or share it.
+- Use HTTPS, a strong SECRET_KEY, secure cookie settings, rate limiting, and proper backup procedures before production deployment.
+- This is a local development foundation, not a production-audited application.
+- `Base.metadata.create_all()` creates missing tables. Use Alembic migrations for future schema changes.
+- Staff account creation is restricted to the Maintenance Secretary.
+- Student accounts cannot select their own role.
+- Maintenance Secretary can approve/reject, assign staff, and verify completion.
+- Staff can update assigned requests and submit completion for verification.
+- Department Secretaries can submit requests and forward reviewed requests.
+
+## 9. API overview
+
+Authentication:
+- POST `/auth/register`
+- POST `/auth/verify`
+- POST `/auth/resend-code`
+- POST `/auth/login`
+- POST `/auth/forgot-password`
+- POST `/auth/reset-password`
+- GET `/auth/google`
+- GET `/auth/google/callback`
+
+Users:
+- GET `/users/me`
+- GET `/users` (Maintenance Secretary)
+- POST `/users/staff` (Maintenance Secretary)
+- PATCH `/users/{user_id}/active` (Maintenance Secretary)
+
+Requests:
+- GET `/requests`
+- POST `/requests`
+- GET `/requests/{request_id}`
+- POST `/requests/{request_id}/department-review`
+- POST `/requests/{request_id}/decision`
+- POST `/requests/{request_id}/assign`
+- POST `/requests/{request_id}/staff-update`
+- POST `/requests/{request_id}/verify-completion`
+- POST `/requests/{request_id}/upload`
+
+Notifications:
+- GET `/notifications`
+- POST `/notifications/{notification_id}/read`
+- POST `/notifications/read-all`
+
+Reports:
+- GET `/reports/summary`
+- GET `/reports/monthly.pdf?month=12&year=2026`
+- GET `/reports/monthly.docx?month=12&year=2026`
+
+## 10. Workflow
+
+1. Student submits a request.
+2. Department Secretary reviews and records budget/material availability, then forwards it.
+3. Maintenance Secretary approves or rejects it.
+4. Maintenance Secretary assigns a Maintenance Staff member.
+5. Staff acknowledges and updates work progress.
+6. Staff submits completion for verification.
+7. Maintenance Secretary verifies completion or returns it for rework.
+8. Request is resolved and remains in maintenance history.
