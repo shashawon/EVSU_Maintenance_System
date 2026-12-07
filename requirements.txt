@@ -5,6 +5,7 @@ psycopg2-binary
 python-dotenv
 pydantic[email]
 python-multipart
+itsdangerous
 passlib[bcrypt]
 python-jose[cryptography]
 authlib
