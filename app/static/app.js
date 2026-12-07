@@ -259,7 +259,7 @@ function requestForm() {
   <label>Location<input name="location" placeholder="Building / room / area" required></label>
   <label class="wide">Description<textarea name="description" rows="4" required></textarea></label>
   <label class="wide">Additional details<textarea name="additional_details" rows="2"></textarea></label>
-  <label class="wide">Attach photo (optional)<input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp"></label>
+  <label class="wide">Attach photo (Required)<input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" required></label>
   <button class="primary">Submit Request</button></form>`;
   $("request-form").onsubmit = async (e) => {
     e.preventDefault();
@@ -407,8 +407,88 @@ async function markRead(id) {
   notificationsPage();
 }
 function profilePage() {
-  $("main-content").innerHTML =
-    `<div class="detail-card"><h2>${escapeHtml(currentUser.name)}</h2><p>${escapeHtml(currentUser.email)}</p><p><b>Role:</b> ${roleLabels[currentUser.role]}</p><p><b>Account status:</b> Verified</p><h3>Profile details</h3><pre>${escapeHtml(JSON.stringify(currentUser.profile, null, 2))}</pre></div>`;
+  const profile = currentUser.profile || {};
+  const initials =
+    `${currentUser.first_name?.[0] || ""}${currentUser.last_name?.[0] || ""}`.toUpperCase();
+
+  const memberSince = currentUser.created_at
+    ? new Date(currentUser.created_at).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })
+    : "Not available";
+
+  const profileDetails = Object.entries(profile)
+    .map(
+      ([key, value]) => `
+      <div class="profile-detail-row">
+        <span>${escapeHtml(key.replaceAll("_", " "))}</span>
+        <strong>${escapeHtml(value ?? "Not provided")}</strong>
+      </div>
+    `,
+    )
+    .join("");
+
+  $("main-content").innerHTML = `
+    <div class="profile-layout">
+
+      <div class="profile-identity">
+        <div class="profile-large-avatar">${escapeHtml(initials)}</div>
+        <h2>${escapeHtml(currentUser.name)}</h2>
+        <p>${escapeHtml(currentUser.email)}</p>
+        <span class="profile-role-badge">
+          ${escapeHtml(roleLabels[currentUser.role] || currentUser.role)}
+        </span>
+      </div>
+
+      <div class="profile-information">
+
+        <div class="profile-info-card">
+          <div class="profile-info-row">
+            <strong>Account Status</strong>
+            <span class="verified-status ${currentUser.is_verified ? "verified" : "unverified"}">
+              ${currentUser.is_verified ? "Verified ✓" : "Not Verified"}
+            </span>
+          </div>
+
+          <div class="profile-info-row">
+            <strong>Role</strong>
+            <span>${escapeHtml(roleLabels[currentUser.role] || currentUser.role)}</span>
+          </div>
+
+          <div class="profile-info-row">
+            <strong>Member Since</strong>
+            <span>${memberSince}</span>
+          </div>
+        </div>
+
+        <h3 class="profile-section-title">Profile Details</h3>
+
+        <div class="profile-info-card profile-details-card">
+          ${profileDetails || '<p class="muted">No additional profile information available.</p>'}
+        </div>
+
+        <h3 class="profile-section-title">Account Settings</h3>
+
+        <div class="profile-info-card profile-settings">
+          <div class="profile-setting-row">
+            <span><strong>♙</strong> Change Password</span>
+            <span>›</span>
+          </div>
+          <div class="profile-setting-row">
+            <span><strong>♧</strong> Notification Preferences</span>
+            <span>›</span>
+          </div>
+          <div class="profile-setting-row">
+            <span><strong>▤</strong> Delete Account</span>
+            <span>›</span>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  `;
 }
 async function usersPage() {
   const rows = await api("/users");

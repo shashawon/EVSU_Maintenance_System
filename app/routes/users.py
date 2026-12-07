@@ -29,10 +29,21 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
         profile = db.query(MaintenanceSecretaryProfile).filter_by(user_id=user.id).first()
     elif user.role == "maintenance_staff":
         profile = db.query(MaintenanceStaffProfile).filter_by(user_id=user.id).first()
-    return {"id": user.id, "first_name": user.first_name, "last_name": user.last_name,
-            "name": f"{user.first_name} {user.last_name}", "email": user.email,
-            "role": user.role, "is_verified": user.is_verified,
-            "profile": {c.name: getattr(profile, c.name) for c in profile.__table__.columns if c.name not in ("id", "user_id")} if profile else {}}
+    return {
+    "id": user.id,
+    "first_name": user.first_name,
+    "last_name": user.last_name,
+    "name": f"{user.first_name} {user.last_name}",
+    "email": user.email,
+    "role": user.role,
+    "is_verified": user.is_verified,
+    "created_at": user.created_at.isoformat() if user.created_at else None,
+    "profile": {
+        c.name: getattr(profile, c.name)
+        for c in profile.__table__.columns
+        if c.name not in ("id", "user_id")
+    } if profile else {}
+}
 
 @router.get("")
 def list_users(db: Session = Depends(get_db), user: User = Depends(require_roles("maintenance_secretary"))):
