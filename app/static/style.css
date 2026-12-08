@@ -41,14 +41,11 @@ body {
   font-weight: 800;
 }
 .seal {
-  background: var(--maroon);
-  color: white;
   border-radius: 50%;
   width: 38px;
   height: 38px;
-  display: grid;
-  place-items: center;
-  font-size: 10px;
+  object-fit: contain;
+  flex: 0 0 38px;
 }
 .container {
   max-width: 1440px;
@@ -710,14 +707,11 @@ topbar {
 }
 
 .seal {
-  background: var(--maroon);
-  color: white;
   border-radius: 50%;
   width: 38px;
   height: 38px;
-  display: grid;
-  place-items: center;
-  font-size: 10px;
+  object-fit: contain;
+  flex: 0 0 38px;
 }
 .container {
   max-width: 1440px;
