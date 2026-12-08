@@ -116,11 +116,29 @@ $("logout-button").addEventListener("click", () => {
   token = null;
   location.reload();
 });
+function setSidebarOpen(open) {
+  $("app-sidebar").classList.toggle("open", open);
+  $("sidebar-backdrop").classList.toggle("open", open);
+  $("sidebar-toggle").setAttribute("aria-expanded", String(open));
+  $("sidebar-toggle").setAttribute("aria-label", open ? "Close navigation menu" : "Open navigation menu");
+  document.body.classList.toggle("menu-open", open);
+}
+$("sidebar-toggle").addEventListener("click", () => {
+  setSidebarOpen(!$("app-sidebar").classList.contains("open"));
+});
+$("sidebar-backdrop").addEventListener("click", () => setSidebarOpen(false));
+window.addEventListener("resize", () => {
+  if (window.innerWidth > 900) setSidebarOpen(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") setSidebarOpen(false);
+});
 async function loadApp() {
   try {
     currentUser = await api("/users/me");
     $("auth-view").classList.add("hidden");
     $("app-view").classList.remove("hidden");
+    $("sidebar-toggle").classList.remove("hidden");
     $("side-name").textContent = currentUser.name;
     $("avatar").textContent = currentUser.first_name[0].toUpperCase();
     $("side-role").textContent = roleLabels[currentUser.role];
@@ -133,6 +151,8 @@ async function loadApp() {
     token = null;
     $("auth-view").classList.remove("hidden");
     $("app-view").classList.add("hidden");
+    $("sidebar-toggle").classList.add("hidden");
+    setSidebarOpen(false);
   }
 }
 function buildNavigation() {
@@ -163,6 +183,7 @@ function setActiveNav(name) {
 }
 async function showPage(name) {
   setActiveNav(name);
+  setSidebarOpen(false);
   $("page-title").textContent = name;
   $("page-subtitle").textContent = `${roleLabels[currentUser.role]} portal`;
   const main = $("main-content");
