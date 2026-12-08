@@ -732,8 +732,7 @@ topbar {
   color: white;
   background:
     linear-gradient(120deg, rgba(75, 20, 36, 0.94), rgba(125, 48, 68, 0.83)),
-    url("https://images.unsplash.com/photo-1562774053-701939374585?auto=format&fit=crop&w=1400&q=80")
-      center/cover;
+    url("/static/EVSU%20background.png") center/cover no-repeat;
   display: flex;
   flex-direction: column;
   justify-content: center;
