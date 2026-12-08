@@ -127,6 +127,8 @@ Reports:
 - GET `/reports/monthly.pdf?month=12&year=2026`
 - GET `/reports/monthly.docx?month=12&year=2026`
 
+The monthly PDF uses the supplied MESO report template and creates one table row per resolved request completed in the selected month, adding pages when needed. Requests submitted by a Department Secretary show that secretary's name in uppercase in the Requestor's Signature column; other requester signature cells remain blank.
+
 ## 10. Workflow
 
 1. Student submits a request.
