@@ -559,8 +559,8 @@ async function verifyDone(id, approved) {
     "";
   try {
     await api(
-      `/requests/${id}/verify-completion?approved=${approved}&remarks=${encodeURIComponent(remarks)}`,
-      { method: "POST" },
+      `/requests/${id}/verify-completion`,
+      { method: "POST", body: { approved, remarks } },
     );
     toast("Verification saved");
     viewRequest(id);

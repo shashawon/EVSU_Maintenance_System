@@ -1,8 +1,13 @@
+from io import BytesIO
+import os
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from starlette.datastructures import Headers, UploadFile
 
 from app.database import Base
 from app.models.models import (
@@ -17,15 +22,21 @@ from app.models.models import (
     User,
 )
 from app.routes.requests import (
+    AssignmentInput,
     DepartmentReview,
+    StatusUpdate,
     TriageForward,
+    assign_staff,
     cancel_request,
     create_request,
     department_review,
     forward_triage_request,
     get_request,
+    save_uploaded_photo,
+    staff_update,
     visible_query,
 )
+import app.routes.requests as requests_router
 from app.routes.departments import (
     AssignmentDecision,
     DepartmentChoice,
@@ -140,6 +151,87 @@ class DepartmentRoutingTests(unittest.TestCase):
         self.assertEqual(
             request.assigned_department_secretary_id, self.department_profile_a.id
         )
+        history = self.db.query(RequestStatusHistory).filter_by(request_id=request.id).one()
+        self.assertIsNone(history.old_status)
+        self.assertEqual(history.new_status, "under_department_review")
+
+    def test_additional_assignment_preserves_in_progress_status(self):
+        staff_user = self.make_user("maintenance_staff", "additional-staff@example.test")
+        staff_profile = MaintenanceStaffProfile(user_id=staff_user.id)
+        request = MaintenanceRequest(
+            request_code="WRF-MULTI001",
+            submitted_by=self.student.id,
+            request_type="Electrical",
+            location="IT Building",
+            description="Work in progress",
+            status="in_progress",
+        )
+        self.db.add_all((staff_profile, request))
+        self.db.flush()
+
+        assign_staff(
+            request.id,
+            AssignmentInput(staff_profile_id=staff_profile.id),
+            self.db,
+            self.admin,
+        )
+
+        self.db.refresh(request)
+        history = self.db.query(RequestStatusHistory).filter_by(request_id=request.id).one()
+        self.assertEqual(request.status, "in_progress")
+        self.assertEqual(history.old_status, "in_progress")
+        self.assertEqual(history.new_status, "in_progress")
+
+    def test_staff_can_acknowledge_while_another_assignment_is_in_progress(self):
+        staff_user = self.make_user("maintenance_staff", "worker@example.test")
+        staff_profile = MaintenanceStaffProfile(user_id=staff_user.id)
+        request = MaintenanceRequest(
+            request_code="WRF-INDEP001",
+            submitted_by=self.student.id,
+            request_type="Electrical",
+            location="IT Building",
+            description="Independent staff progress",
+            status="in_progress",
+        )
+        self.db.add_all((staff_profile, request))
+        self.db.flush()
+        assignment = MaintenanceAssignment(
+            request_id=request.id,
+            staff_id=staff_profile.id,
+            assigned_by=self.admin.id,
+        )
+        self.db.add(assignment)
+        self.db.commit()
+
+        staff_update(
+            request.id,
+            StatusUpdate(status="in_progress"),
+            self.db,
+            staff_user,
+        )
+
+        self.db.refresh(request)
+        self.db.refresh(assignment)
+        history = self.db.query(RequestStatusHistory).filter_by(request_id=request.id).one()
+        self.assertTrue(assignment.acknowledged)
+        self.assertEqual(request.status, "in_progress")
+        self.assertEqual(history.old_status, "in_progress")
+        self.assertEqual(history.new_status, "in_progress")
+
+    def test_photo_size_limit_removes_partial_upload(self):
+        image_bytes = b"\x89PNG\r\n\x1a\n" + b"x" * (5 * 1024 * 1024)
+        photo = UploadFile(
+            filename="oversized.png",
+            file=BytesIO(image_bytes),
+            headers=Headers({"content-type": "image/png"}),
+        )
+        with tempfile.TemporaryDirectory() as upload_dir:
+            with patch.object(requests_router, "UPLOAD_DIR", upload_dir):
+                with self.assertRaises(HTTPException) as error:
+                    save_uploaded_photo(photo)
+
+            self.assertEqual(error.exception.status_code, 413)
+            self.assertEqual(os.listdir(upload_dir), [])
 
     def test_location_without_approved_secretary_goes_to_triage(self):
         result = self.submit(location_id=self.location_without_secretary.id)

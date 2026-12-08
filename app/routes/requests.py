@@ -14,6 +14,13 @@ from app.services.notifications import notify
 
 router = APIRouter(prefix="/requests", tags=["Maintenance Requests"])
 UPLOAD_DIR = "uploads"
+MAX_PHOTO_SIZE = 5 * 1024 * 1024
+PHOTO_CONTENT_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 class DepartmentReview(BaseModel):
@@ -29,6 +36,10 @@ class StatusUpdate(BaseModel):
     status: str
     remarks: str | None = None
 
+class VerificationReview(BaseModel):
+    approved: bool
+    remarks: str | None = None
+
 class AssignmentInput(BaseModel):
     staff_profile_id: int
 
@@ -39,9 +50,9 @@ class TriageForward(BaseModel):
 def record_status(
     db, req, actor, new_status, remarks=None, *, action=None,
     previous_department_id=None, new_department_id=None,
-    previous_secretary_id=None, new_secretary_id=None,
+    previous_secretary_id=None, new_secretary_id=None, initial: bool = False,
 ):
-    old = req.status
+    old = None if initial else req.status
     req.status = new_status
     db.add(RequestStatusHistory(request_id=req.id, changed_by=actor.id,
                                 old_status=old, new_status=new_status, remarks=remarks,
@@ -49,6 +60,48 @@ def record_status(
                                 new_department_id=new_department_id,
                                 previous_secretary_id=previous_secretary_id,
                                 new_secretary_id=new_secretary_id))
+
+def _has_valid_photo_signature(header, content_type):
+    if content_type == "image/jpeg":
+        return header.startswith(b"\xff\xd8\xff")
+    if content_type == "image/png":
+        return header.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/webp":
+        return header[:4] == b"RIFF" and header[8:12] == b"WEBP"
+    return False
+
+def save_uploaded_photo(photo: UploadFile) -> str:
+    extension = os.path.splitext(photo.filename or "")[1].lower()
+    content_type = (photo.content_type or "").lower().strip()
+    if extension not in PHOTO_CONTENT_TYPES:
+        raise HTTPException(400, "Only JPG, PNG, and WEBP photos are allowed")
+    if content_type != PHOTO_CONTENT_TYPES[extension]:
+        raise HTTPException(400, "Photo extension and MIME type do not match")
+
+    filename = f"{uuid.uuid4().hex}{extension}"
+    path = os.path.join(UPLOAD_DIR, filename)
+    size = 0
+    header = bytearray()
+    saved = False
+    try:
+        with open(path, "wb") as out:
+            while True:
+                chunk = photo.file.read(64 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_PHOTO_SIZE:
+                    raise HTTPException(413, "Photo must be 5 MB or smaller")
+                if len(header) < 12:
+                    header.extend(chunk[:12 - len(header)])
+                out.write(chunk)
+        if not _has_valid_photo_signature(bytes(header), content_type):
+            raise HTTPException(400, "Photo contents do not match the declared image type")
+        saved = True
+        return filename
+    finally:
+        if not saved and os.path.exists(path):
+            os.remove(path)
 
 def visible_query(db, user):
     q = db.query(MaintenanceRequest)
@@ -183,20 +236,17 @@ def create_request(request_type: str = Form(...), location: str | None = Form(No
                              status=initial_status)
     db.add(req)
     db.flush()
-    db.add(RequestStatusHistory(request_id=req.id, changed_by=user.id,
-                                old_status=None, new_status=initial_status,
-                                remarks="Request submitted and routed" if secretary_profile else
-                                "Request submitted for maintenance triage",
-                                action="request_submitted",
-                                new_department_id=responsible_department.id if responsible_department else None,
-                                new_secretary_id=secretary_profile.id if secretary_profile else None))
+    record_status(
+        db, req, user, initial_status,
+        "Request submitted and routed" if secretary_profile else
+        "Request submitted for maintenance triage",
+        action="request_submitted",
+        new_department_id=responsible_department.id if responsible_department else None,
+        new_secretary_id=secretary_profile.id if secretary_profile else None,
+        initial=True,
+    )
     if photo and photo.filename:
-        ext = os.path.splitext(photo.filename or "")[1].lower()
-        if ext not in [".jpg", ".jpeg", ".png", ".webp"]:
-            raise HTTPException(400, "Only JPG, PNG, and WEBP photos are allowed")
-        filename = f"{uuid.uuid4().hex}{ext}"
-        with open(os.path.join(UPLOAD_DIR, filename), "wb") as out:
-            out.write(photo.file.read())
+        filename = save_uploaded_photo(photo)
         db.add(RequestAttachment(request_id=req.id, uploaded_by=user.id,
                                  filename=filename, original_filename=photo.filename))
     notify(
@@ -356,12 +406,16 @@ def assign_staff(request_id: int, data: AssignmentInput, db: Session = Depends(g
     staff = db.query(MaintenanceStaffProfile).filter_by(id=data.staff_profile_id).first()
     if not req or not staff:
         raise HTTPException(404, "Request or staff profile not found")
-    if req.status != "approved":
-        raise HTTPException(400, "Only approved requests can be assigned")
+    if req.status not in ("approved", "assigned", "in_progress"):
+        raise HTTPException(400, "Only approved, assigned, or in-progress requests can be assigned")
     if any(a.staff_id == staff.id for a in req.assignments):
         raise HTTPException(400, "This staff member is already assigned to the request")
     db.add(MaintenanceAssignment(request_id=req.id, staff_id=staff.id, assigned_by=user.id))
-    record_status(db, req, user, "assigned", f"Assigned to {staff.user.first_name} {staff.user.last_name}")
+    new_status = "assigned" if req.status == "approved" else req.status
+    record_status(
+        db, req, user, new_status,
+        f"Assigned to {staff.user.first_name} {staff.user.last_name}",
+    )
     db.commit()
     notify(db, staff.user_id, "New maintenance assignment", f"You have been assigned {req.request_code}")
     return {"message": "Staff assigned successfully"}
@@ -379,36 +433,38 @@ def staff_update(request_id: int, data: StatusUpdate, db: Session = Depends(get_
         raise HTTPException(400, "Staff can set status to in_progress or awaiting_verification")
     if req.status not in ("assigned", "in_progress"):
         raise HTTPException(400, "This request is not ready for a work update")
-    if data.status == "in_progress" and req.status != "assigned":
-        raise HTTPException(400, "Work has already been started")
-    if data.status == "awaiting_verification" and req.status != "in_progress":
-        raise HTTPException(400, "Start the work before submitting it for verification")
     if data.status == "in_progress":
+        if assignment.acknowledged:
+            raise HTTPException(400, "You have already acknowledged this assignment")
         assignment.acknowledged = True
-    if data.status == "awaiting_verification":
+        new_status = "in_progress" if req.status == "assigned" else req.status
+    else:
+        if req.status != "in_progress":
+            raise HTTPException(400, "Start the work before submitting it for verification")
         assignment.completion_remarks = data.remarks
-    record_status(db, req, user, data.status, data.remarks)
+        new_status = "awaiting_verification"
+    record_status(db, req, user, new_status, data.remarks)
     db.commit()
-    if data.status == "awaiting_verification":
+    if new_status == "awaiting_verification":
         secretaries = db.query(User).filter(User.role == "maintenance_secretary", User.is_active == True).all()
         for secretary in secretaries:
             notify(db, secretary.id, "Completion awaiting verification", f"{req.request_code} is ready for verification")
     return {"message": "Work status updated"}
 
 @router.post("/{request_id}/verify-completion")
-def verify_completion(request_id: int, approved: bool, remarks: str = "",
+def verify_completion(request_id: int, data: VerificationReview,
                       db: Session = Depends(get_db), user: User = Depends(require_roles("maintenance_secretary"))):
     req = db.query(MaintenanceRequest).filter_by(id=request_id).first()
     if not req:
         raise HTTPException(404, "Request not found")
     if req.status != "awaiting_verification":
         raise HTTPException(400, "No completion is awaiting verification")
-    if approved:
-        record_status(db, req, user, "resolved", remarks or "Completion verified")
+    if data.approved:
+        record_status(db, req, user, "resolved", data.remarks or "Completion verified")
         for a in req.assignments:
             a.completed_at = datetime.now(timezone.utc)
     else:
-        record_status(db, req, user, "in_progress", remarks or "Completion requires more work")
+        record_status(db, req, user, "in_progress", data.remarks or "Completion requires more work")
         for a in req.assignments:
             a.completed_at = None
     db.commit()
@@ -463,12 +519,7 @@ def upload_progress_photo(request_id: int, photo: UploadFile = File(...),
         raise HTTPException(403, "You are not authorized to access this request")
     if req.status in ("cancelled", "rejected", "resolved"):
         raise HTTPException(400, "Photos cannot be added to a closed request")
-    ext = os.path.splitext(photo.filename or "")[1].lower()
-    if ext not in [".jpg", ".jpeg", ".png", ".webp"]:
-        raise HTTPException(400, "Only JPG, PNG, and WEBP photos are allowed")
-    filename = f"{uuid.uuid4().hex}{ext}"
-    with open(os.path.join(UPLOAD_DIR, filename), "wb") as out:
-        out.write(photo.file.read())
+    filename = save_uploaded_photo(photo)
     db.add(RequestAttachment(request_id=req.id, uploaded_by=user.id, filename=filename,
                              original_filename=photo.filename, attachment_type="progress"))
     db.commit()
