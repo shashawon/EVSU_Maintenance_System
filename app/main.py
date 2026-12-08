@@ -8,7 +8,7 @@ from app.database import Base, engine, SessionLocal
 from app import models
 from app.models.models import User, MaintenanceSecretaryProfile
 from app.security import hash_password
-from app.routes import auth, users, requests, notifications, reports
+from app.routes import auth, users, requests, notifications, reports, departments
 
 load_dotenv()
 Base.metadata.create_all(bind=engine)
@@ -27,6 +27,7 @@ app.include_router(users.router)
 app.include_router(requests.router)
 app.include_router(notifications.router)
 app.include_router(reports.router)
+app.include_router(departments.router)
 
 # @app.on_event("startup")
 # def bootstrap_maintenance_secretary():

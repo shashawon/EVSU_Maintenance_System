@@ -30,14 +30,48 @@ class StudentProfile(Base):
     student_number = Column(String(50))
     course = Column(String(100))
     year_level = Column(String(50))
+    academic_department_id = Column(Integer, ForeignKey("departments.id"), index=True)
+    department_confirmed_at = Column(DateTime(timezone=True))
     user = relationship("User", back_populates="student_profile")
+    academic_department = relationship("Department", back_populates="students")
 
 class DepartmentSecretaryProfile(Base):
     __tablename__ = "department_secretary_profiles"
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
     department_name = Column(String(150))
+    department_id = Column(Integer, ForeignKey("departments.id"), index=True)
+    assignment_status = Column(String(20), nullable=False, default="unassigned")
+    assigned_at = Column(DateTime(timezone=True))
     user = relationship("User", back_populates="department_profile")
+    department = relationship("Department", back_populates="secretaries")
+
+
+class Department(Base):
+    __tablename__ = "departments"
+    id = Column(Integer, primary_key=True)
+    name = Column(String(150), unique=True, nullable=False)
+    description = Column(Text)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    students = relationship("StudentProfile", back_populates="academic_department")
+    secretaries = relationship("DepartmentSecretaryProfile", back_populates="department")
+    locations = relationship("CampusLocation", back_populates="department")
+
+
+class CampusLocation(Base):
+    __tablename__ = "campus_locations"
+    id = Column(Integer, primary_key=True)
+    name = Column(String(180), nullable=False)
+    building_name = Column(String(180))
+    description = Column(Text)
+    department_id = Column(Integer, ForeignKey("departments.id"), index=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    department = relationship("Department", back_populates="locations")
+    requests = relationship("MaintenanceRequest", back_populates="campus_location")
 
 class MaintenanceSecretaryProfile(Base):
     __tablename__ = "maintenance_secretary_profiles"
@@ -70,6 +104,12 @@ class MaintenanceRequest(Base):
     submitted_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     request_type = Column(String(100), nullable=False)
     location = Column(String(180), nullable=False)
+    location_id = Column(Integer, ForeignKey("campus_locations.id"), index=True)
+    responsible_department_id = Column(Integer, ForeignKey("departments.id"), index=True)
+    assigned_department_secretary_id = Column(
+        Integer, ForeignKey("department_secretary_profiles.id"), index=True
+    )
+    custom_location_description = Column(Text)
     description = Column(Text, nullable=False)
     additional_details = Column(Text)
     status = Column(String(50), default="submitted", nullable=False, index=True)
@@ -82,6 +122,11 @@ class MaintenanceRequest(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     submitter = relationship("User", foreign_keys=[submitted_by])
+    campus_location = relationship("CampusLocation", back_populates="requests")
+    responsible_department = relationship("Department", foreign_keys=[responsible_department_id])
+    assigned_department_secretary = relationship(
+        "DepartmentSecretaryProfile", foreign_keys=[assigned_department_secretary_id]
+    )
     histories = relationship("RequestStatusHistory", back_populates="request", cascade="all, delete-orphan", order_by="RequestStatusHistory.changed_at")
     assignments = relationship("MaintenanceAssignment", back_populates="request", cascade="all, delete-orphan")
     attachments = relationship("RequestAttachment", back_populates="request", cascade="all, delete-orphan")
@@ -94,9 +139,18 @@ class RequestStatusHistory(Base):
     old_status = Column(String(50))
     new_status = Column(String(50), nullable=False)
     remarks = Column(Text)
+    action = Column(String(80))
+    previous_department_id = Column(Integer, ForeignKey("departments.id"))
+    new_department_id = Column(Integer, ForeignKey("departments.id"))
+    previous_secretary_id = Column(Integer, ForeignKey("department_secretary_profiles.id"))
+    new_secretary_id = Column(Integer, ForeignKey("department_secretary_profiles.id"))
     changed_at = Column(DateTime(timezone=True), server_default=func.now())
     request = relationship("MaintenanceRequest", back_populates="histories")
     actor = relationship("User")
+    previous_department = relationship("Department", foreign_keys=[previous_department_id])
+    new_department = relationship("Department", foreign_keys=[new_department_id])
+    previous_secretary = relationship("DepartmentSecretaryProfile", foreign_keys=[previous_secretary_id])
+    new_secretary = relationship("DepartmentSecretaryProfile", foreign_keys=[new_secretary_id])
 
 class MaintenanceAssignment(Base):
     __tablename__ = "maintenance_assignments"
