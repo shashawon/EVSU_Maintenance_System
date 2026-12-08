@@ -2,9 +2,10 @@ import os, smtplib
 from email.message import EmailMessage
 from app.models.models import Notification
 
-def notify(db, user_id, title, message):
+def notify(db, user_id, title, message, *, commit=True):
     db.add(Notification(user_id=user_id, title=title, message=message))
-    db.commit()
+    if commit:
+        db.commit()
 
 def send_email(to_email: str, subject: str, body: str):
     host = os.getenv("SMTP_HOST")

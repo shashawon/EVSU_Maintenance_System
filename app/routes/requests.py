@@ -3,9 +3,12 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
 from app.database import get_db
-from app.models.models import User, MaintenanceRequest, RequestStatusHistory, RequestAttachment, MaintenanceAssignment, MaintenanceStaffProfile, DepartmentSecretaryProfile
+from app.models.models import (
+    CampusLocation, Department, User, MaintenanceRequest, RequestStatusHistory,
+    RequestAttachment, MaintenanceAssignment, MaintenanceStaffProfile,
+    DepartmentSecretaryProfile,
+)
 from app.security import get_current_user, require_roles
 from app.services.notifications import notify
 
@@ -29,11 +32,23 @@ class StatusUpdate(BaseModel):
 class AssignmentInput(BaseModel):
     staff_profile_id: int
 
-def record_status(db, req, actor, new_status, remarks=None):
+class TriageForward(BaseModel):
+    department_id: int
+    remarks: str | None = None
+
+def record_status(
+    db, req, actor, new_status, remarks=None, *, action=None,
+    previous_department_id=None, new_department_id=None,
+    previous_secretary_id=None, new_secretary_id=None,
+):
     old = req.status
     req.status = new_status
     db.add(RequestStatusHistory(request_id=req.id, changed_by=actor.id,
-                                old_status=old, new_status=new_status, remarks=remarks))
+                                old_status=old, new_status=new_status, remarks=remarks,
+                                action=action, previous_department_id=previous_department_id,
+                                new_department_id=new_department_id,
+                                previous_secretary_id=previous_secretary_id,
+                                new_secretary_id=new_secretary_id))
 
 def visible_query(db, user):
     q = db.query(MaintenanceRequest)
@@ -41,12 +56,18 @@ def visible_query(db, user):
         q = q.filter(MaintenanceRequest.submitted_by == user.id)
     elif user.role == "department_secretary":
         profile = db.query(DepartmentSecretaryProfile).filter_by(user_id=user.id).first()
-        # Department secretary sees requests submitted by students and requests they submitted.
-        q = q.filter(or_(MaintenanceRequest.submitted_by == user.id,
-                         MaintenanceRequest.status.in_(["submitted", "under_department_review", "forwarded", "under_inspection", "approved", "assigned", "in_progress", "awaiting_verification", "resolved", "rejected", "cancelled"])))
+        if not profile or profile.assignment_status != "approved" or not profile.department_id:
+            return q.filter(False)
+        q = q.filter(
+            MaintenanceRequest.responsible_department_id == profile.department_id
+        )
     elif user.role == "maintenance_staff":
         profile = db.query(MaintenanceStaffProfile).filter_by(user_id=user.id).first()
-        q = q.join(MaintenanceAssignment).filter(MaintenanceAssignment.staff_id == profile.id if profile else False).distinct()
+        if not profile:
+            return q.filter(False)
+        q = q.join(MaintenanceAssignment).filter(MaintenanceAssignment.staff_id == profile.id).distinct()
+    elif user.role != "maintenance_secretary":
+        return q.filter(False)
     return q
 
 @router.get("")
@@ -59,6 +80,16 @@ def request_dict(r):
         "id": r.id, "request_code": r.request_code, "submitted_by": r.submitted_by,
         "submitter": f"{r.submitter.first_name} {r.submitter.last_name}" if r.submitter else "",
         "request_type": r.request_type, "location": r.location, "description": r.description,
+        "location_id": r.location_id,
+        "custom_location_description": r.custom_location_description,
+        "responsible_department_id": r.responsible_department_id,
+        "responsible_department": r.responsible_department.name if r.responsible_department else None,
+        "assigned_department_secretary_id": r.assigned_department_secretary_id,
+        "assigned_department_secretary": (
+            f"{r.assigned_department_secretary.user.first_name} "
+            f"{r.assigned_department_secretary.user.last_name}"
+            if r.assigned_department_secretary and r.assigned_department_secretary.user else None
+        ),
         "additional_details": r.additional_details, "status": r.status,
         "budget_available": r.budget_available, "materials_available": r.materials_available,
         "department_remarks": r.department_remarks, "rejection_reason": r.rejection_reason,
@@ -68,7 +99,22 @@ def request_dict(r):
                          "uploaded_at": a.uploaded_at.isoformat() if a.uploaded_at else None} for a in r.attachments],
         "history": [{"old_status": h.old_status, "new_status": h.new_status,
                      "actor": f"{h.actor.first_name} {h.actor.last_name}" if h.actor else "",
-                     "remarks": h.remarks, "changed_at": h.changed_at.isoformat() if h.changed_at else None} for h in r.histories],
+                     "remarks": h.remarks, "action": h.action,
+                     "previous_department_id": h.previous_department_id,
+                     "new_department_id": h.new_department_id,
+                     "previous_department": h.previous_department.name if h.previous_department else None,
+                     "new_department": h.new_department.name if h.new_department else None,
+                     "previous_secretary_id": h.previous_secretary_id,
+                     "new_secretary_id": h.new_secretary_id,
+                     "previous_secretary": (
+                         f"{h.previous_secretary.user.first_name} {h.previous_secretary.user.last_name}"
+                         if h.previous_secretary and h.previous_secretary.user else None
+                     ),
+                     "new_secretary": (
+                         f"{h.new_secretary.user.first_name} {h.new_secretary.user.last_name}"
+                         if h.new_secretary and h.new_secretary.user else None
+                     ),
+                     "changed_at": h.changed_at.isoformat() if h.changed_at else None} for h in r.histories],
         "assignments": [{"id": a.id, "staff_profile_id": a.staff_id,
                          "staff_name": f"{a.staff_profile.user.first_name} {a.staff_profile.user.last_name}" if a.staff_profile and a.staff_profile.user else "",
                          "acknowledged": a.acknowledged, "completion_remarks": a.completion_remarks,
@@ -76,19 +122,74 @@ def request_dict(r):
     }
 
 @router.post("")
-def create_request(request_type: str = Form(...), location: str = Form(...),
+def create_request(request_type: str = Form(...), location: str | None = Form(None),
+                   location_id: int | None = Form(None),
+                   custom_location_description: str | None = Form(None),
                    description: str = Form(...), additional_details: str = Form(""),
                    photo: UploadFile | None = File(None),
                    db: Session = Depends(get_db), user: User = Depends(require_roles("student", "department_secretary"))):
+    if user.role == "student":
+        from app.models.models import StudentProfile
+        student_profile = db.query(StudentProfile).filter_by(user_id=user.id).first()
+        if not student_profile or not student_profile.academic_department_id:
+            raise HTTPException(409, "Confirm your academic department before submitting a request")
+
+    campus_location = None
+    responsible_department = None
+    secretary_profile = None
+    custom_location_description = (custom_location_description or "").strip() or None
+    if location_id is not None:
+        campus_location = db.query(CampusLocation).filter_by(id=location_id, is_active=True).first()
+        if not campus_location:
+            raise HTTPException(404, "Active campus location not found")
+        location_label = campus_location.name
+        if campus_location.building_name:
+            location_label = f"{campus_location.building_name} - {campus_location.name}"
+        if campus_location.department_id:
+            responsible_department = db.query(Department).filter_by(
+                id=campus_location.department_id, is_active=True
+            ).first()
+    else:
+        location_label = "Other"
+        custom_location_description = custom_location_description or (location or "").strip() or None
+        if not custom_location_description:
+            raise HTTPException(400, "Provide a description for the unlisted location")
+
+    initial_status = "submitted_for_triage"
+    if responsible_department:
+        secretary_profile = (
+            db.query(DepartmentSecretaryProfile)
+            .join(User)
+            .filter(
+                DepartmentSecretaryProfile.department_id == responsible_department.id,
+                DepartmentSecretaryProfile.assignment_status == "approved",
+                User.is_active.is_(True),
+                User.is_verified.is_(True),
+            )
+            .order_by(DepartmentSecretaryProfile.id)
+            .first()
+        )
+        if secretary_profile:
+            initial_status = "under_department_review"
+
     code = "WRF-" + uuid.uuid4().hex[:8].upper()
     req = MaintenanceRequest(request_code=code, submitted_by=user.id,
-                             request_type=request_type, location=location,
+                             request_type=request_type, location=location_label,
+                             location_id=campus_location.id if campus_location else None,
+                             custom_location_description=custom_location_description,
+                             responsible_department_id=responsible_department.id if responsible_department else None,
+                             assigned_department_secretary_id=secretary_profile.id if secretary_profile else None,
                              description=description, additional_details=additional_details,
-                             status="submitted")
+                             status=initial_status)
     db.add(req)
     db.flush()
     db.add(RequestStatusHistory(request_id=req.id, changed_by=user.id,
-                                old_status=None, new_status="submitted", remarks="Request submitted"))
+                                old_status=None, new_status=initial_status,
+                                remarks="Request submitted and routed" if secretary_profile else
+                                "Request submitted for maintenance triage",
+                                action="request_submitted",
+                                new_department_id=responsible_department.id if responsible_department else None,
+                                new_secretary_id=secretary_profile.id if secretary_profile else None))
     if photo and photo.filename:
         ext = os.path.splitext(photo.filename or "")[1].lower()
         if ext not in [".jpg", ".jpeg", ".png", ".webp"]:
@@ -98,9 +199,29 @@ def create_request(request_type: str = Form(...), location: str = Form(...),
             out.write(photo.file.read())
         db.add(RequestAttachment(request_id=req.id, uploaded_by=user.id,
                                  filename=filename, original_filename=photo.filename))
+    notify(
+        db, user.id, "Request submitted",
+        f"{req.request_code} was submitted successfully", commit=False,
+    )
+    if secretary_profile:
+        notify(
+            db, secretary_profile.user_id, "New department maintenance request",
+            f"{req.request_code} was routed to {responsible_department.name} for review.",
+            commit=False,
+        )
+    else:
+        admins = db.query(User).filter_by(role="maintenance_secretary", is_active=True).all()
+        triage_reason = (
+            f"Location: {custom_location_description}"
+            if not campus_location else
+            f"Location: {location_label}; no active approved department secretary is available."
+        )
+        for admin in admins:
+            notify(db, admin.id, "Request requires maintenance triage",
+                   f"{req.request_code} requires manual routing. {triage_reason}",
+                   commit=False)
     db.commit()
     db.refresh(req)
-    notify(db, user.id, "Request submitted", f"{req.request_code} was submitted successfully")
     return request_dict(req)
 
 @router.get("/{request_id}")
@@ -108,12 +229,8 @@ def get_request(request_id: int, db: Session = Depends(get_db), user: User = Dep
     req = db.query(MaintenanceRequest).filter_by(id=request_id).first()
     if not req:
         raise HTTPException(404, "Request not found")
-    if user.role == "student" and req.submitted_by != user.id:
-        raise HTTPException(403, "Not your request")
-    if user.role == "maintenance_staff":
-        profile = db.query(MaintenanceStaffProfile).filter_by(user_id=user.id).first()
-        if not profile or not any(a.staff_id == profile.id for a in req.assignments):
-            raise HTTPException(403, "This request is not assigned to you")
+    if not visible_query(db, user).filter(MaintenanceRequest.id == request_id).first():
+        raise HTTPException(403, "You are not authorized to view this request")
     return request_dict(req)
 
 @router.post("/{request_id}/department-review")
@@ -122,7 +239,16 @@ def department_review(request_id: int, data: DepartmentReview, db: Session = Dep
     req = db.query(MaintenanceRequest).filter_by(id=request_id).first()
     if not req:
         raise HTTPException(404, "Request not found")
-    if req.status not in ("submitted", "under_department_review"):
+    profile = db.query(DepartmentSecretaryProfile).filter_by(user_id=user.id).first()
+    if (
+        not profile
+        or profile.assignment_status != "approved"
+        or not profile.department_id
+        or req.responsible_department_id != profile.department_id
+        or req.assigned_department_secretary_id != profile.id
+    ):
+        raise HTTPException(403, "This request is not assigned to your approved department account")
+    if req.status != "under_department_review":
         raise HTTPException(400, "This request is not awaiting department review")
     if data.budget_available is None and data.materials_available is None and not data.department_remarks:
         raise HTTPException(400, "Provide a resource review or remarks before forwarding")
@@ -133,9 +259,75 @@ def department_review(request_id: int, data: DepartmentReview, db: Session = Dep
     if data.department_remarks:
         req.department_remarks = data.department_remarks
     record_status(db, req, user, "forwarded", data.department_remarks or "Reviewed by department")
+    notify(
+        db, req.submitted_by, "Request forwarded",
+        f"{req.request_code} was forwarded to maintenance", commit=False,
+    )
+    admins = db.query(User).filter_by(role="maintenance_secretary", is_active=True).all()
+    for admin in admins:
+        notify(
+            db, admin.id, "Department review completed",
+            f"{req.request_code} was forwarded for a maintenance decision.",
+            commit=False,
+        )
     db.commit()
-    notify(db, req.submitted_by, "Request forwarded", f"{req.request_code} was forwarded to maintenance")
     return {"message": "Request forwarded to maintenance secretary"}
+
+@router.post("/{request_id}/triage")
+def forward_triage_request(
+    request_id: int,
+    data: TriageForward,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("maintenance_secretary")),
+):
+    req = db.query(MaintenanceRequest).filter_by(id=request_id).first()
+    if not req:
+        raise HTTPException(404, "Request not found")
+    if req.status not in ("submitted_for_triage", "submitted") or req.assigned_department_secretary_id:
+        raise HTTPException(409, "This request is not awaiting manual routing")
+    department = db.query(Department).filter_by(id=data.department_id, is_active=True).first()
+    if not department:
+        raise HTTPException(404, "Active department not found")
+    secretary_profile = (
+        db.query(DepartmentSecretaryProfile)
+        .join(User)
+        .filter(
+            DepartmentSecretaryProfile.department_id == department.id,
+            DepartmentSecretaryProfile.assignment_status == "approved",
+            User.is_active.is_(True),
+            User.is_verified.is_(True),
+        )
+        .order_by(DepartmentSecretaryProfile.id)
+        .first()
+    )
+    if not secretary_profile:
+        raise HTTPException(409, "No active approved Department Secretary is assigned to this department")
+
+    previous_department_id = req.responsible_department_id
+    previous_secretary_id = req.assigned_department_secretary_id
+    req.responsible_department_id = department.id
+    req.assigned_department_secretary_id = secretary_profile.id
+    record_status(
+        db, req, user, "under_department_review",
+        data.remarks or f"Manually routed to {department.name}",
+        action="triage_forwarded",
+        previous_department_id=previous_department_id,
+        new_department_id=department.id,
+        previous_secretary_id=previous_secretary_id,
+        new_secretary_id=secretary_profile.id,
+    )
+    notify(
+        db, secretary_profile.user_id, "New department maintenance request",
+        f"{req.request_code} was routed to {department.name} for review.",
+        commit=False,
+    )
+    notify(
+        db, req.submitted_by, "Request routed",
+        f"{req.request_code} was forwarded to {department.name} for review.",
+        commit=False,
+    )
+    db.commit()
+    return {"message": "Request forwarded to the Department Secretary"}
 
 @router.post("/{request_id}/decision")
 def maintenance_decision(request_id: int, data: Decision, db: Session = Depends(get_db),
@@ -231,11 +423,30 @@ def cancel_request(request_id: int, db: Session = Depends(get_db),
     req = db.query(MaintenanceRequest).filter_by(id=request_id).first()
     if not req:
         raise HTTPException(404, "Request not found")
-    if req.submitted_by != user.id:
-        raise HTTPException(403, "You can only cancel your own request")
+    if user.role == "student":
+        if req.submitted_by != user.id:
+            raise HTTPException(403, "You can only cancel your own request")
+        cancellation_remarks = "Cancelled by submitter"
+    else:
+        if req.submitted_by == user.id:
+            cancellation_remarks = "Cancelled by submitter"
+        else:
+            profile = db.query(DepartmentSecretaryProfile).filter_by(user_id=user.id).first()
+            if (
+                not profile
+                or profile.assignment_status != "approved"
+                or not profile.department_id
+                or req.responsible_department_id != profile.department_id
+                or req.assigned_department_secretary_id != profile.id
+            ):
+                raise HTTPException(
+                    403,
+                    "You can only cancel your own request or a request assigned to your department",
+                )
+            cancellation_remarks = "Cancelled by department secretary"
     if req.status in ("resolved", "rejected", "cancelled"):
         raise HTTPException(400, "This request can no longer be cancelled")
-    record_status(db, req, user, "cancelled", "Cancelled by submitter")
+    record_status(db, req, user, "cancelled", cancellation_remarks)
     db.commit()
     notify(db, req.submitted_by, "Request cancelled", f"{req.request_code} was cancelled")
     for a in req.assignments:
@@ -248,12 +459,8 @@ def upload_progress_photo(request_id: int, photo: UploadFile = File(...),
     req = db.query(MaintenanceRequest).filter_by(id=request_id).first()
     if not req:
         raise HTTPException(404, "Request not found")
-    if user.role == "student" and req.submitted_by != user.id:
-        raise HTTPException(403, "Not your request")
-    if user.role == "maintenance_staff":
-        profile = db.query(MaintenanceStaffProfile).filter_by(user_id=user.id).first()
-        if not profile or not any(a.staff_id == profile.id for a in req.assignments):
-            raise HTTPException(403, "Not assigned to this request")
+    if not visible_query(db, user).filter(MaintenanceRequest.id == request_id).first():
+        raise HTTPException(403, "You are not authorized to access this request")
     if req.status in ("cancelled", "rejected", "resolved"):
         raise HTTPException(400, "Photos cannot be added to a closed request")
     ext = os.path.splitext(photo.filename or "")[1].lower()

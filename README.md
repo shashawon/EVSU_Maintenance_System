@@ -37,6 +37,25 @@ Edit `.env` and set your PostgreSQL password. Change the bootstrap account passw
 
 ## 4. Run
 
+For an existing database, apply the non-destructive routing migration before
+starting the updated application:
+
+```powershell
+psql -U postgres -d evsu_maintenance_db -f migrations/001_department_routing.sql
+```
+
+Alternatively, open `migrations/001_department_routing.sql` in pgAdmin and run
+it against `evsu_maintenance_db`. The migration only adds tables, nullable
+columns, foreign keys, and indexes. It preserves old text-based department and
+location values; it does not guess mappings for existing requests or secretary
+accounts. Configure those assignments in the admin screens after migration.
+
+New databases can be initialized with the existing startup table creation.
+`Base.metadata.create_all()` does not replace the migration for an existing
+database because it does not add columns to tables that already exist.
+
+Start the application:
+
 ```powershell
 uvicorn app.main:app --reload
 ```
@@ -48,6 +67,37 @@ Open:
 - Health check: http://127.0.0.1:8000/api/health
 
 The first startup creates the database tables and a bootstrap Maintenance Secretary account using the values in `.env`.
+
+## Department routing setup and manual checks
+
+After signing in as the Maintenance Secretary, add departments and campus
+locations from **Departments** and **Locations**. Assign each location its
+responsible department; leave it unmapped when it should go to triage. These
+are configurable records, not hardcoded campus data. For local test data, you
+can create departments such as "Department of Computer Studies" and
+"Engineering", with locations such as "IT Building" and "Engineering Building".
+
+Create a Department Secretary from **Users**. The secretary must sign in and
+submit a department assignment. Approve it from **Department Secretaries**.
+Students must confirm their academic department on their first request; this
+academic department is separate from the location's responsible department.
+
+Check the full workflow with four accounts:
+
+1. **Student:** confirm an academic department, submit against a mapped
+   location, and verify that the request is assigned to its approved secretary.
+2. **Department Secretary:** submit an assignment and confirm requests are
+   unavailable until approval; review only requests routed to their department.
+3. **Maintenance Secretary:** approve/reject assignments, configure departments
+   and locations, review triage requests, forward requests, and manage the
+   maintenance decision/staff workflow.
+4. **Maintenance Staff:** verify only assigned requests appear, update work,
+   and submit completion for verification.
+
+Also submit a request using **Other / unlisted** and verify that it enters
+`submitted_for_triage`. A mapped location without an active, approved secretary
+also enters triage. The Maintenance Secretary can select a department and
+forward it to that department's approved secretary.
 
 Default bootstrap email and password are in `.env.example`. Change them immediately. The bootstrap account is a local development convenience; do not use a predictable password in production.
 

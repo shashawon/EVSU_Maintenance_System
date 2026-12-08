@@ -145,7 +145,14 @@ async function loadApp() {
     $("role-pill").textContent = roleLabels[currentUser.role];
     $("user-area").textContent = currentUser.name;
     buildNavigation();
-    await showPage("Dashboard");
+    if (
+      currentUser.role === "department_secretary" &&
+      currentUser.profile?.assignment_status !== "approved"
+    ) {
+      await showPage("Department Assignment");
+    } else {
+      await showPage("Dashboard");
+    }
   } catch (e) {
     localStorage.removeItem("evsu_token");
     token = null;
@@ -166,8 +173,15 @@ function buildNavigation() {
     b.onclick = () => showPage(name);
     nav.appendChild(b);
   });
+  if (currentUser.role === "department_secretary") {
+    const b = document.createElement("button");
+    b.className = "nav-btn";
+    b.textContent = "Department Assignment";
+    b.onclick = () => showPage("Department Assignment");
+    nav.appendChild(b);
+  }
   if (currentUser.role === "maintenance_secretary") {
-    ["Users", "Reports"].forEach((name) => {
+    ["Users", "Department Secretaries", "Departments", "Locations", "Triage Queue", "Reports"].forEach((name) => {
       const b = document.createElement("button");
       b.className = "nav-btn";
       b.textContent = name;
@@ -189,6 +203,19 @@ async function showPage(name) {
   const main = $("main-content");
   main.innerHTML = "";
   $("dashboard-cards").innerHTML = "";
+  if (
+    currentUser.role === "department_secretary" &&
+    currentUser.profile?.assignment_status !== "approved" &&
+    name !== "Department Assignment"
+  ) {
+    setActiveNav("Department Assignment");
+    await departmentAssignmentPage();
+    return;
+  }
+  if (name === "Department Assignment") {
+    await departmentAssignmentPage();
+    return;
+  }
   if (name === "Dashboard") {
     await dashboard();
     return;
@@ -207,6 +234,22 @@ async function showPage(name) {
   }
   if (name === "Users") {
     await usersPage();
+    return;
+  }
+  if (name === "Department Secretaries") {
+    await departmentSecretariesPage();
+    return;
+  }
+  if (name === "Departments") {
+    await departmentsPage();
+    return;
+  }
+  if (name === "Locations") {
+    await locationsPage();
+    return;
+  }
+  if (name === "Triage Queue") {
+    await triageQueuePage();
     return;
   }
   if (name === "Reports") {
@@ -272,23 +315,46 @@ function renderRequestTable(rows) {
   }
   $("request-table").innerHTML =
     `<div class="table-wrap"><table><thead><tr><th>Request ID</th><th>Description</th><th>Location</th><th>Submitted by</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows.map((r) => {
-      const canCancel = ["student", "department_secretary"].includes(currentUser.role) && !["resolved", "rejected", "cancelled"].includes(r.status);
+      const ownRequest = r.submitted_by === currentUser.id;
+      const assignedToDepartment = currentUser.role === "department_secretary" &&
+        r.responsible_department_id === currentUser.profile?.department_id &&
+        r.assigned_department_secretary_id === currentUser.profile?.id;
+      const canCancel = (ownRequest || assignedToDepartment) &&
+        !["resolved", "rejected", "cancelled"].includes(r.status);
       return `<tr><td><b>${r.request_code}</b></td><td>${escapeHtml(r.description)}</td><td>${escapeHtml(r.location)}</td><td>${escapeHtml(r.submitter)}</td><td><span class="status ${r.status}">${r.status.replaceAll("_", " ")}</span></td><td><button class="action" onclick="viewRequest(${r.id})">View</button>${canCancel ? ` <button class="action" onclick="cancelRequest(${r.id})">Cancel</button>` : ""}</td></tr>`;
     }).join("")}</tbody></table></div>`;
 }
 function requestForm() {
-  $("main-content").innerHTML =
-    `<div class="section-head"><h2>Submit Maintenance Request</h2></div><form id="request-form" class="inline-form">
+  if (
+    currentUser.role === "student" &&
+    !currentUser.profile?.academic_department_id
+  ) {
+    confirmStudentDepartment();
+    return;
+  }
+  api("/locations")
+    .then((locations) => {
+      $("main-content").innerHTML =
+        `<div class="section-head"><h2>Submit Maintenance Request</h2></div><form id="request-form" class="inline-form">
   <label>Request type<select name="request_type" required><option value="">Select type</option><option>Electrical</option><option>Plumbing</option><option>Repair and Maintenance</option><option>Cleaning</option><option>Other</option></select></label>
-  <label>Location<input name="location" placeholder="Building / room / area" required></label>
+  <label>Campus location<select name="location_id" id="request-location" required><option value="">Select a location</option>${locations.map((item) => `<option value="${item.id}">${escapeHtml(item.building_name ? `${item.building_name} - ${item.name}` : item.name)}</option>`).join("")}<option value="other">Other / unlisted</option></select></label>
+  <label class="wide hidden" id="other-location-label">Describe the location<input name="custom_location_description" id="custom-location" maxlength="500" required></label>
   <label class="wide">Description<textarea name="description" rows="4" required></textarea></label>
   <label class="wide">Additional details<textarea name="additional_details" rows="2"></textarea></label>
   <label class="wide">Attach photo (Required)<input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" required></label>
   <button class="primary">Submit Request</button></form>`;
+      const locationSelect = $("request-location");
+      $("custom-location").required = false;
+      locationSelect.onchange = () => {
+        const otherSelected = locationSelect.value === "other";
+        $("other-location-label").classList.toggle("hidden", !otherSelected);
+        $("custom-location").required = otherSelected;
+      };
   $("request-form").onsubmit = async (e) => {
     e.preventDefault();
     try {
       const form = new FormData(e.target);
+      if (form.get("location_id") === "other") form.delete("location_id");
       if (!e.target.elements.photo.files.length) form.delete("photo");
       await api("/requests", { method: "POST", body: form });
       toast("Request submitted");
@@ -297,18 +363,56 @@ function requestForm() {
       toast(err.message);
     }
   };
+    })
+    .catch((err) => toast(err.message));
+}
+async function confirmStudentDepartment() {
+  try {
+    const departments = await api("/departments");
+    $("main-content").innerHTML =
+      `<div class="detail-card"><h2>Confirm your academic department</h2><p>Select your academic department before submitting your first maintenance request. This is separate from the department responsible for the maintenance location.</p><form id="student-department-form" class="inline-form"><label class="wide">Academic department<select name="department_id" required><option value="">Select department</option>${departments.map((department) => `<option value="${department.id}">${escapeHtml(department.name)}</option>`).join("")}</select></label><button class="primary">Confirm Department</button></form></div>`;
+    $("student-department-form").onsubmit = async (event) => {
+      event.preventDefault();
+      try {
+        const departmentId = Number(new FormData(event.target).get("department_id"));
+        await api("/departments/me/academic", {
+          method: "POST",
+          body: { department_id: departmentId },
+        });
+        currentUser = await api("/users/me");
+        toast("Academic department confirmed");
+        requestForm();
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+  } catch (err) {
+    toast(err.message);
+  }
 }
 async function viewRequest(id) {
   const r = await api(`/requests/${id}`);
-  const canCancel = ["student", "department_secretary"].includes(currentUser.role) &&
+  const ownRequest = r.submitted_by === currentUser.id;
+  const assignedToDepartment = currentUser.role === "department_secretary" &&
+    r.responsible_department_id === currentUser.profile?.department_id &&
+    r.assigned_department_secretary_id === currentUser.profile?.id;
+  const canCancel = (ownRequest || assignedToDepartment) &&
     !["resolved", "rejected", "cancelled"].includes(r.status);
   const sections = [];
   if (canCancel)
     sections.push(`<div class="section-head"><h3>Request Actions</h3></div><div class="toolbar"><button class="action" onclick="cancelRequest(${r.id})">Cancel Request</button></div>`);
-  if (currentUser.role === "department_secretary" && r.status === "submitted")
+  if (currentUser.role === "department_secretary" && r.status === "under_department_review")
     sections.push(`<div class="section-head"><h3>Department Review</h3></div><form id="dept-form" class="inline-form"><label>Budget available?<select name="budget_available"><option value="">Not specified</option><option value="true">Yes</option><option value="false">No</option></select></label><label>Materials available?<select name="materials_available"><option value="">Not specified</option><option value="true">Yes</option><option value="false">No</option></select></label><label class="wide">Remarks<textarea name="department_remarks"></textarea></label><button class="primary">Forward to Maintenance</button></form>`);
   if (currentUser.role === "maintenance_secretary") {
     const buttons = [];
+    if (r.status === "submitted_for_triage" || (r.status === "submitted" && !r.assigned_department_secretary_id)) {
+      try {
+        const departments = await api("/departments");
+        sections.push(`<div class="section-head"><h3>Route Request</h3></div><form id="triage-form" class="inline-form"><label class="wide">Responsible department<select name="department_id" required><option value="">Select department</option>${departments.map((department) => `<option value="${department.id}">${escapeHtml(department.name)}</option>`).join("")}</select></label><label class="wide">Routing remarks<textarea name="remarks"></textarea></label><button class="primary">Forward to Department Secretary</button></form>`);
+      } catch (err) {
+        toast(err.message);
+      }
+    }
     if (r.status === "forwarded") buttons.push(`<button class="primary" onclick="decision(${r.id},'approve')">Approve</button><button class="action" onclick="decision(${r.id},'reject')">Reject</button>`);
     if (r.status === "approved") buttons.push(`<button class="action" onclick="assignStaff(${r.id})">Assign Staff</button>`);
     if (r.status === "awaiting_verification") buttons.push(`<button class="primary" onclick="verifyDone(${r.id},true)">Verify Completion</button><button class="action" onclick="verifyDone(${r.id},false)">Return for Rework</button>`);
@@ -322,7 +426,25 @@ async function viewRequest(id) {
   }
   const actions = sections.join("");
   $("main-content").innerHTML =
-    `<button class="action" onclick="showPage('Requests')">← Back to Requests</button><div class="detail-card"><h2>${r.request_code} <span class="status ${r.status}">${r.status.replaceAll("_", " ")}</span></h2><p><b>Submitted by:</b> ${escapeHtml(r.submitter)}</p><p><b>Type:</b> ${escapeHtml(r.request_type)} &nbsp; <b>Location:</b> ${escapeHtml(r.location)}</p><p><b>Description:</b> ${escapeHtml(r.description)}</p><p><b>Additional details:</b> ${escapeHtml(r.additional_details || "None")}</p><p><b>Budget available:</b> ${r.budget_available == null ? "Not specified" : r.budget_available ? "Yes" : "No"} &nbsp; <b>Materials available:</b> ${r.materials_available == null ? "Not specified" : r.materials_available ? "Yes" : "No"}</p><p><b>Department remarks:</b> ${escapeHtml(r.department_remarks || "None")}</p><p><b>Assigned staff:</b> ${r.assignments.map((a) => `${escapeHtml(a.staff_name)} (${a.acknowledged ? "acknowledged" : "not acknowledged"}${a.completion_remarks ? " — " + escapeHtml(a.completion_remarks) : ""})`).join(" · ") || "None"}</p><p><b>Rejection reason:</b> ${escapeHtml(r.rejection_reason || "None")}</p><p><b>Attachments:</b> ${r.attachments.map((a) => `<a href="${a.url}" target="_blank">${escapeHtml(a.name)}</a> (${a.type || "request"})`).join(" · ") || "None"}</p><form id="progress-upload" class="toolbar"><input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" required><button class="action">Upload progress photo</button></form></div><div class="detail-card"><h3>Progress Timeline</h3>${r.history.map((h) => `<p>● <b>${h.new_status.replaceAll("_", " ")}</b> <span class="muted">${h.actor ? `by ${escapeHtml(h.actor)} · ` : ""}${h.changed_at ? new Date(h.changed_at).toLocaleString() : ""}</span><br><small>${escapeHtml(h.remarks || "")}</small></p>`).join("")}</div>${actions ? `<div class="detail-card">${actions}</div>` : ""}`;
+    `<button class="action" onclick="showPage('Requests')">← Back to Requests</button><div class="detail-card"><h2>${r.request_code} <span class="status ${r.status}">${r.status.replaceAll("_", " ")}</span></h2><p><b>Submitted by:</b> ${escapeHtml(r.submitter)}</p><p><b>Type:</b> ${escapeHtml(r.request_type)} &nbsp; <b>Location:</b> ${escapeHtml(r.location)}</p>${r.custom_location_description ? `<p><b>Location details:</b> ${escapeHtml(r.custom_location_description)}</p>` : ""}<p><b>Responsible department:</b> ${escapeHtml(r.responsible_department || "Not assigned")}</p><p><b>Department Secretary:</b> ${escapeHtml(r.assigned_department_secretary || "Not assigned")}</p><p><b>Description:</b> ${escapeHtml(r.description)}</p><p><b>Additional details:</b> ${escapeHtml(r.additional_details || "None")}</p><p><b>Budget available:</b> ${r.budget_available == null ? "Not specified" : r.budget_available ? "Yes" : "No"} &nbsp; <b>Materials available:</b> ${r.materials_available == null ? "Not specified" : r.materials_available ? "Yes" : "No"}</p><p><b>Department remarks:</b> ${escapeHtml(r.department_remarks || "None")}</p><p><b>Assigned staff:</b> ${r.assignments.map((a) => `${escapeHtml(a.staff_name)} (${a.acknowledged ? "acknowledged" : "not acknowledged"}${a.completion_remarks ? " — " + escapeHtml(a.completion_remarks) : ""})`).join(" · ") || "None"}</p><p><b>Rejection reason:</b> ${escapeHtml(r.rejection_reason || "None")}</p><p><b>Attachments:</b> ${r.attachments.map((a) => `<a href="${a.url}" target="_blank">${escapeHtml(a.name)}</a> (${a.type || "request"})`).join(" · ") || "None"}</p><form id="progress-upload" class="toolbar"><input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" required><button class="action">Upload progress photo</button></form></div><div class="detail-card"><h3>Progress Timeline</h3>${r.history.map((h) => `<p>● <b>${h.new_status.replaceAll("_", " ")}</b> <span class="muted">${h.actor ? `by ${escapeHtml(h.actor)} · ` : ""}${h.changed_at ? new Date(h.changed_at).toLocaleString() : ""}</span><br><small>${escapeHtml(h.remarks || "")}</small>${h.previous_department || h.new_department ? `<br><small>Routing: ${escapeHtml(h.previous_department || "Unassigned")} → ${escapeHtml(h.new_department || "Unassigned")}${h.previous_secretary || h.new_secretary ? ` · Secretary: ${escapeHtml(h.previous_secretary || "Unassigned")} → ${escapeHtml(h.new_secretary || "Unassigned")}` : ""}</small>` : ""}</p>`).join("")}</div>${actions ? `<div class="detail-card">${actions}</div>` : ""}`;
+  if ($("triage-form"))
+    $("triage-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const form = new FormData(e.target);
+      try {
+        await api(`/requests/${r.id}/triage`, {
+          method: "POST",
+          body: {
+            department_id: Number(form.get("department_id")),
+            remarks: form.get("remarks"),
+          },
+        });
+        toast("Request forwarded to department");
+        viewRequest(r.id);
+      } catch (err) {
+        toast(err.message);
+      }
+    };
   $("progress-upload").onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -546,7 +668,16 @@ function profilePage() {
 async function usersPage() {
   const rows = await api("/users");
   $("main-content").innerHTML =
-    `<div class="section-head"><h2>Account Management</h2></div><form id="user-form" class="inline-form"><label>First name<input name="first_name" required></label><label>Last name<input name="last_name" required></label><label>Email<input name="email" type="email" required></label><label>Temporary password<input name="password" type="password" minlength="8" required></label><label>Role<select name="role"><option value="department_secretary">Department Secretary</option><option value="maintenance_staff">Maintenance Staff</option></select></label><label>Department / Specialization<input name="department_name" placeholder="e.g. BSIT / Electrical"></label><label>Contact number<input name="contact_number"></label><button class="primary">Create Account</button></form><div class="section-head"><h2>Users</h2></div><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Verified</th><th>Active</th></tr></thead><tbody>${rows.map((u) => `<tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td>${u.role}</td><td>${u.is_verified}</td><td>${u.is_active}</td></tr>`).join("")}</tbody></table></div>`;
+    `<div class="section-head"><h2>Account Management</h2></div><form id="user-form" class="inline-form"><label>First name<input name="first_name" required></label><label>Last name<input name="last_name" required></label><label>Email<input name="email" type="email" required></label><label>Temporary password<input name="password" type="password" minlength="8" required></label><label>Role<select name="role"><option value="department_secretary">Department Secretary</option><option value="maintenance_staff">Maintenance Staff</option></select></label><label>Specialization (staff only)<input name="department_name" placeholder="e.g. Electrical"></label><label>Contact number<input name="contact_number"></label><button class="primary">Create Account</button></form><div class="section-head"><h2>Users</h2></div><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Verified</th><th>Active</th></tr></thead><tbody>${rows.map((u) => `<tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td>${u.role}</td><td>${u.is_verified}</td><td>${u.is_active}</td></tr>`).join("")}</tbody></table></div>`;
+  const departmentField = $("user-form").elements.department_name.closest("label");
+  const updateDepartmentField = () => {
+    departmentField.classList.toggle(
+      "hidden",
+      $("user-form").elements.role.value !== "maintenance_staff",
+    );
+  };
+  $("user-form").elements.role.onchange = updateDepartmentField;
+  updateDepartmentField();
   $("user-form").onsubmit = async (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.target));
@@ -555,8 +686,7 @@ async function usersPage() {
         method: "POST",
         body: {
           ...d,
-          department_name:
-            d.role === "department_secretary" ? d.department_name : null,
+          department_name: null,
           specialization:
             d.role === "maintenance_staff" ? d.department_name : null,
         },
@@ -567,6 +697,225 @@ async function usersPage() {
       toast(err.message);
     }
   };
+}
+async function departmentAssignmentPage() {
+  $("page-title").textContent = "Department Assignment";
+  $("page-subtitle").textContent = "Confirm your department for approval.";
+  const profile = currentUser.profile || {};
+  const status = profile.assignment_status || "unassigned";
+  if (status === "pending") {
+    $("main-content").innerHTML =
+      '<div class="detail-card"><h2>Assignment pending approval</h2><p>Your department selection has been sent to the Maintenance Secretary. Department requests will become available after approval.</p></div>';
+    return;
+  }
+  const departments = await api("/departments");
+  $("main-content").innerHTML =
+    `<div class="detail-card"><h2>Confirm your assigned department</h2><p>Select the department you serve. Your request will be pending until approved by the Maintenance Secretary.</p><form id="secretary-department-form" class="inline-form"><label class="wide">Department<select name="department_id" required><option value="">Select department</option>${departments.map((department) => `<option value="${department.id}">${escapeHtml(department.name)}</option>`).join("")}</select></label><button class="primary">Submit for Approval</button></form></div>`;
+  $("secretary-department-form").onsubmit = async (event) => {
+    event.preventDefault();
+    try {
+      await api("/department-secretaries/assignment", {
+        method: "POST",
+        body: {
+          department_id: Number(
+            new FormData(event.target).get("department_id"),
+          ),
+        },
+      });
+      currentUser = await api("/users/me");
+      toast("Assignment submitted for approval");
+      await departmentAssignmentPage();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+}
+async function departmentsPage() {
+  const departments = await api("/departments?include_inactive=true");
+  $("main-content").innerHTML =
+    `<div class="detail-card"><h2>Manage Departments</h2><form id="department-form" class="inline-form"><label>Department name<input name="name" maxlength="150" required></label><label>Description<input name="description"></label><button class="primary">Add Department</button></form></div><div class="table-wrap"><table><thead><tr><th>Department</th><th>Description</th><th>Assigned secretary</th><th>Created</th><th>Status</th><th>Action</th></tr></thead><tbody>${departments.map((department) => `<tr><td>${escapeHtml(department.name)}</td><td>${escapeHtml(department.description || "")}</td><td>${escapeHtml((department.assigned_secretaries || []).join(", ") || "Unassigned")}</td><td>${department.created_at ? new Date(department.created_at).toLocaleDateString() : "—"}</td><td>${department.is_active ? "Active" : "Inactive"}</td><td><button class="action" onclick="editDepartment(${department.id})">Edit</button> <button class="action" onclick="toggleDepartment(${department.id},${!department.is_active})">${department.is_active ? "Deactivate" : "Activate"}</button></td></tr>`).join("")}</tbody></table></div>`;
+  $("department-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const form = Object.fromEntries(new FormData(event.target));
+    try {
+      await api("/departments", { method: "POST", body: form });
+      toast("Department created");
+      departmentsPage();
+    } catch (err) {
+      toast(err.message);
+    }
+    async function editDepartment(id) {
+      const departments = await api("/departments?include_inactive=true");
+      const department = departments.find((item) => item.id === id);
+      if (!department) return;
+      const name = prompt("Department name:", department.name);
+      if (name === null) return;
+      const description = prompt("Department description:", department.description || "");
+      if (description === null) return;
+      try {
+        await api(`/departments/${id}`, {
+          method: "PATCH",
+          body: { name, description },
+        });
+        departmentsPage();
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+  };
+}
+async function toggleDepartment(id, active) {
+  if (!confirm(`${active ? "Activate" : "Deactivate"} this department?`)) return;
+  try {
+    await api(`/departments/${id}`, {
+      method: "PATCH",
+      body: { is_active: active },
+    });
+    departmentsPage();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+async function locationsPage() {
+  const [locations, departments] = await Promise.all([
+    api("/locations?include_inactive=true"),
+    api("/departments?include_inactive=true"),
+  ]);
+  $("main-content").innerHTML =
+    `<div class="detail-card"><h2>Manage Campus Locations</h2><form id="location-form" class="inline-form"><label>Location name<input name="name" maxlength="180" required></label><label>Building name<input name="building_name" maxlength="180"></label><label>Responsible department<select name="department_id"><option value="">Unmapped / triage</option>${departments.map((department) => `<option value="${department.id}">${escapeHtml(department.name)}</option>`).join("")}</select></label><label>Description<input name="description"></label><button class="primary">Add Location</button></form></div><div class="table-wrap"><table><thead><tr><th>Location</th><th>Building</th><th>Responsible department</th><th>Created</th><th>Status</th><th>Action</th></tr></thead><tbody>${locations.map((location) => `<tr><td>${escapeHtml(location.name)}</td><td>${escapeHtml(location.building_name || "")}</td><td>${escapeHtml(location.department_name || "Unmapped")}</td><td>${location.created_at ? new Date(location.created_at).toLocaleDateString() : "—"}</td><td>${location.is_active ? "Active" : "Inactive"}</td><td><button class="action" onclick="editLocation(${location.id})">Edit</button> <button class="action" onclick="toggleLocation(${location.id},${!location.is_active})">${location.is_active ? "Deactivate" : "Activate"}</button></td></tr>`).join("")}</tbody></table></div>`;
+  $("location-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.target);
+    const departmentId = form.get("department_id");
+    const body = Object.fromEntries(form);
+    body.department_id = departmentId ? Number(departmentId) : null;
+    try {
+      await api("/locations", { method: "POST", body });
+      toast("Location created");
+      locationsPage();
+    } catch (err) {
+      toast(err.message);
+    }
+    async function editLocation(id) {
+      const [locations, departments] = await Promise.all([
+        api("/locations?include_inactive=true"),
+        api("/departments?include_inactive=true"),
+      ]);
+      const location = locations.find((item) => item.id === id);
+      if (!location) return;
+      const name = prompt("Location name:", location.name);
+      if (name === null) return;
+      const building = prompt("Building name:", location.building_name || "");
+      if (building === null) return;
+      const departmentId = prompt(
+        `Responsible department ID (blank for unmapped):\n${departments.map((item) => `${item.id}: ${item.name}`).join("\n")}`,
+        location.department_id || "",
+      );
+      if (departmentId === null) return;
+      const description = prompt("Location description:", location.description || "");
+      if (description === null) return;
+      try {
+        await api(`/locations/${id}`, {
+          method: "PATCH",
+          body: {
+            name,
+            building_name: building || null,
+            department_id: departmentId ? Number(departmentId) : null,
+            description: description || null,
+          },
+        });
+        locationsPage();
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+  };
+}
+async function toggleLocation(id, active) {
+  if (!confirm(`${active ? "Activate" : "Deactivate"} this location?`)) return;
+  try {
+    await api(`/locations/${id}`, {
+      method: "PATCH",
+      body: { is_active: active },
+    });
+    locationsPage();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+async function departmentSecretariesPage() {
+  const rows = await api("/department-secretaries");
+  $("main-content").innerHTML =
+    `<div class="section-head"><h2>Department Secretaries</h2></div><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Department</th><th>Verified</th><th>Account</th><th>Assignment</th><th>Pending requests</th><th>Assigned date</th><th>Actions</th></tr></thead><tbody>${rows.map((secretary) => `<tr><td>${escapeHtml(secretary.name)}</td><td>${escapeHtml(secretary.email)}</td><td>${escapeHtml(secretary.department || "Not assigned")}</td><td>${secretary.is_verified ? "Verified" : "Unverified"}</td><td>${secretary.is_active ? "Active" : "Inactive"}</td><td>${escapeHtml(secretary.assignment_status)}</td><td>${secretary.pending_requests}</td><td>${secretary.assigned_at ? new Date(secretary.assigned_at).toLocaleDateString() : "—"}</td><td><button class="action" onclick="secretaryDetails(${secretary.profile_id})">Details</button> <button class="action" onclick="viewSecretaryRequests(${secretary.profile_id})">Requests</button> ${secretary.assignment_status === "pending" ? `<button class="primary" onclick="decideSecretary(${secretary.profile_id},true)">Approve</button> <button class="action" onclick="decideSecretary(${secretary.profile_id},false)">Reject</button>` : ""} <button class="action" onclick="changeSecretaryDepartment(${secretary.profile_id})">Change Department</button> <button class="action" onclick="toggleSecretary(${secretary.user_id},${!secretary.is_active})">${secretary.is_active ? "Deactivate" : "Activate"}</button></td></tr>`).join("")}</tbody></table></div>`;
+}
+async function secretaryDetails(profileId) {
+  const rows = await api("/department-secretaries");
+  const secretary = rows.find((item) => item.profile_id === profileId);
+  if (!secretary) return;
+  $("main-content").innerHTML =
+    `<button class="action" onclick="departmentSecretariesPage()">← Back</button><div class="detail-card"><h2>${escapeHtml(secretary.name)}</h2><p><b>Email:</b> ${escapeHtml(secretary.email)}</p><p><b>Contact:</b> ${escapeHtml(secretary.contact || "Not provided")}</p><p><b>Department:</b> ${escapeHtml(secretary.department || "Not assigned")}</p><p><b>Email verification:</b> ${secretary.is_verified ? "Verified" : "Unverified"}</p><p><b>Account status:</b> ${secretary.is_active ? "Active" : "Inactive"}</p><p><b>Assignment:</b> ${escapeHtml(secretary.assignment_status)}</p><p><b>Assigned date:</b> ${secretary.assigned_at ? new Date(secretary.assigned_at).toLocaleString() : "Not assigned"}</p><p><b>Pending requests:</b> ${secretary.pending_requests}</p></div>`;
+}
+async function decideSecretary(profileId, approved) {
+  const action = approved ? "approve" : "reject";
+  if (!confirm(`${action} this department assignment?`)) return;
+  const reason = approved ? "" : prompt("Reason for rejection:") || "";
+  try {
+    await api(`/department-secretaries/${profileId}/decision`, {
+      method: "POST",
+      body: { approved, reason },
+    });
+    toast(`Assignment ${approved ? "approved" : "rejected"}`);
+    departmentSecretariesPage();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+async function changeSecretaryDepartment(profileId) {
+  const departments = await api("/departments");
+  const value = prompt(
+    `Enter department ID:\n${departments.map((item) => `${item.id}: ${item.name}`).join("\n")}`,
+  );
+  if (!value) return;
+  if (!confirm("Change this secretary's approved department assignment?")) return;
+  try {
+    await api(`/department-secretaries/${profileId}/department`, {
+      method: "PATCH",
+      body: { department_id: Number(value) },
+    });
+    departmentSecretariesPage();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+async function toggleSecretary(userId, active) {
+  if (!confirm(`${active ? "Activate" : "Deactivate"} this account?`)) return;
+  try {
+    await api(`/users/${userId}/active?active=${active}`, { method: "PATCH" });
+    departmentSecretariesPage();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+async function viewSecretaryRequests(profileId) {
+  const rows = await api("/requests");
+  const assigned = rows.filter(
+    (request) => request.assigned_department_secretary_id === profileId,
+  );
+  $("main-content").innerHTML =
+    `<button class="action" onclick="departmentSecretariesPage()">← Back to Department Secretaries</button><div class="section-head"><h2>Requests Assigned to Secretary</h2></div><div id="request-table"></div>`;
+  renderRequestTable(assigned);
+}
+async function triageQueuePage() {
+  const requests = await api("/requests");
+  const triageRequests = requests.filter(
+    (request) =>
+      request.status === "submitted_for_triage" ||
+      (request.status === "submitted" &&
+        !request.assigned_department_secretary_id),
+  );
+  $("main-content").innerHTML =
+    `<div class="section-head"><h2>Requests Requiring Triage</h2></div><div id="request-table"></div>`;
+  renderRequestTable(triageRequests);
 }
 async function reportsPage() {
   const s = await api("/reports/summary");

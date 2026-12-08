@@ -39,9 +39,12 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     "is_verified": user.is_verified,
     "created_at": user.created_at.isoformat() if user.created_at else None,
     "profile": {
-        c.name: getattr(profile, c.name)
-        for c in profile.__table__.columns
-        if c.name not in ("id", "user_id")
+        "id": profile.id,
+        **{
+            c.name: getattr(profile, c.name)
+            for c in profile.__table__.columns
+            if c.name not in ("id", "user_id")
+        },
     } if profile else {}
 }
 
