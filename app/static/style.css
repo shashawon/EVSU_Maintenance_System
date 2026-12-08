@@ -40,15 +40,21 @@ body {
   gap: 12px;
   font-weight: 800;
 }
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sidebar-toggle,
+.sidebar-backdrop {
+  display: none;
+}
 .seal {
-  background: var(--maroon);
-  color: white;
   border-radius: 50%;
   width: 38px;
   height: 38px;
-  display: grid;
-  place-items: center;
-  font-size: 10px;
+  object-fit: contain;
+  flex: 0 0 38px;
 }
 .container {
   max-width: 1440px;
@@ -438,14 +444,55 @@ th {
     min-height: 300px;
   }
   .app-layout {
-    grid-template-columns: 1fr;
+    display: block;
   }
   .sidebar {
-    position: static;
-    min-height: auto;
+    position: fixed;
+    left: 0;
+    top: 68px;
+    bottom: 0;
+    width: min(280px, 84vw);
+    min-height: 0;
+    border-radius: 0 16px 16px 0;
+    z-index: 30;
+    transform: translateX(-105%);
+    transition: transform 0.25s ease;
+    overflow-y: auto;
+  }
+  .sidebar.open {
+    transform: translateX(0);
+  }
+  .sidebar-toggle {
+    width: 42px;
+    height: 42px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: #fff;
+    display: grid;
+    place-content: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+  .sidebar-toggle span {
+    display: block;
+    width: 20px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--maroon);
+  }
+  .sidebar-backdrop {
+    position: fixed;
+    inset: 68px 0 0;
+    width: 100%;
+    border: 0;
+    background: rgba(39, 35, 42, 0.35);
+    z-index: 20;
+  }
+  .sidebar-backdrop.open {
+    display: block;
   }
   .sidebar nav {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: 1fr;
   }
   .logout {
     margin-top: 10px;
@@ -457,6 +504,15 @@ th {
 @media (max-width: 560px) {
   .container {
     padding: 15px;
+  }
+  .topbar {
+    padding: 0 15px;
+  }
+  #user-area {
+    display: none;
+  }
+  .brand > span {
+    max-width: 190px;
   }
   .panel {
     padding: 17px;
@@ -710,14 +766,11 @@ topbar {
 }
 
 .seal {
-  background: var(--maroon);
-  color: white;
   border-radius: 50%;
   width: 38px;
   height: 38px;
-  display: grid;
-  place-items: center;
-  font-size: 10px;
+  object-fit: contain;
+  flex: 0 0 38px;
 }
 .container {
   max-width: 1440px;
@@ -737,8 +790,13 @@ topbar {
   padding: 55px;
   color: white;
   background:
+<<<<<<< HEAD
     linear-gradient(120deg, rgba(75, 20, 36, 0.72), rgba(125, 48, 68, 0.52)),
     url("/static/EVSU_background.png") center/cover no-repeat;
+=======
+    linear-gradient(120deg, rgba(75, 20, 36, 0.94), rgba(125, 48, 68, 0.83)),
+    url("/static/EVSU%20background.png") center/cover no-repeat;
+>>>>>>> 7570a12ef62894d3d1909daa1d81540b2e78eb86
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -1111,14 +1169,55 @@ th {
     min-height: 300px;
   }
   .app-layout {
-    grid-template-columns: 1fr;
+    display: block;
   }
   .sidebar {
-    position: static;
-    min-height: auto;
+    position: fixed;
+    left: 0;
+    top: 68px;
+    bottom: 0;
+    width: min(280px, 84vw);
+    min-height: 0;
+    border-radius: 0 16px 16px 0;
+    z-index: 30;
+    transform: translateX(-105%);
+    transition: transform 0.25s ease;
+    overflow-y: auto;
+  }
+  .sidebar.open {
+    transform: translateX(0);
+  }
+  .sidebar-toggle {
+    width: 42px;
+    height: 42px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: #fff;
+    display: grid;
+    place-content: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+  .sidebar-toggle span {
+    display: block;
+    width: 20px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--maroon);
+  }
+  .sidebar-backdrop {
+    position: fixed;
+    inset: 68px 0 0;
+    width: 100%;
+    border: 0;
+    background: rgba(39, 35, 42, 0.35);
+    z-index: 20;
+  }
+  .sidebar-backdrop.open {
+    display: block;
   }
   .sidebar nav {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: 1fr;
   }
   .logout {
     margin-top: 10px;

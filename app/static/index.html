@@ -8,13 +8,18 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="seal">EVSU</span><span>EVSU Maintenance System</span></div>
-    <div id="user-area"></div>
+    <div class="brand"><img class="seal" src="/static/evsu-logo.png" alt="Eastern Visayas State University logo"><span>EVSU Maintenance System</span></div>
+    <div class="topbar-actions">
+      <div id="user-area"></div>
+      <button id="sidebar-toggle" class="sidebar-toggle hidden" type="button" aria-label="Open navigation menu" aria-controls="app-sidebar" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
   </header>
   <main class="container">
     <section id="auth-view" class="auth-grid">
       <div class="hero">
-        <p class="eyebrow">EASTERN VISAYAS STATE UNIVERSITY</p>
+        <p class="eyebrow">EASTERN VISAYAS STATE UNIVERSITY – ORMOC SATELLITE CAMPUS</p>
         <h1>Campus Maintenance<br>Request System</h1>
         <p>Report campus maintenance concerns, monitor progress, and keep our facilities in good condition.</p>
       </div>
@@ -51,7 +56,8 @@
       </div>
     </section>
     <section id="app-view" class="app-layout hidden">
-      <aside class="sidebar">
+      <button id="sidebar-backdrop" class="sidebar-backdrop" type="button" aria-label="Close navigation menu"></button>
+      <aside id="app-sidebar" class="sidebar">
         <div class="profile-mini"><div class="avatar" id="avatar">U</div><b id="side-name">User</b><small id="side-role"></small></div>
         <nav id="navigation"></nav>
         <button id="logout-button" class="logout">↪ Log Out</button>

@@ -1,1 +1,0 @@
-Manual test checklist: register a student, verify OTP, log in, submit a request, review as department secretary, approve and assign as maintenance secretary, update as staff, then verify completion and export a report.
