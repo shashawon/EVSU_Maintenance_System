@@ -6,11 +6,17 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func, extract
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfReader, PdfWriter, Transformation
 from reportlab.pdfgen import canvas
 from reportlab.lib.colors import HexColor, black, white
 from reportlab.lib.utils import simpleSplit
+from reportlab.lib.pagesizes import A4
 from docx import Document
+from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Mm, Pt
 from app.database import get_db
 from app.models.models import User, MaintenanceRequest, MaintenanceAssignment
 from app.security import require_roles
@@ -19,11 +25,11 @@ router = APIRouter(prefix="/reports", tags=["Reports"])
 REPORT_TEMPLATE = Path(__file__).resolve().parents[1] / "static" / "monthly_accomplishment_report_template.pdf"
 TABLE_LEFT = 72.03
 TABLE_RIGHT = 540.10
-TABLE_HEADER_TOP = 808.67
-TABLE_HEADER_BOTTOM = 781.17
+TABLE_HEADER_TOP = 805.88
+TABLE_HEADER_BOTTOM = 778.38
 TABLE_BOTTOM = 219.63
 TABLE_COLUMNS = [TABLE_LEFT, 157.03, 420.08, TABLE_RIGHT]
-ROW_HEIGHT = 39
+ROW_HEIGHT = (TABLE_HEADER_BOTTOM - TABLE_BOTTOM) / 13
 
 @router.get("/summary")
 def summary(db: Session = Depends(get_db), user: User = Depends(require_roles("maintenance_secretary"))):
@@ -63,10 +69,13 @@ def _report_row_data(request, finished_at):
         signature = f"{submitter.first_name} {submitter.last_name}".strip().upper()
 
     date_text = finished_at.strftime("%b %d, %Y") if finished_at else ""
-    description = " ".join(
-        f"{request.request_type} request at {request.location}. "
-        f"Details include: {request.description or ''}.".split()
-    )
+    details = " ".join((request.description or "").split()).strip()
+    location = " ".join((request.location or "").split()).strip()
+    if details and details[-1] not in ".!?":
+        details += "."
+    description = f"{request.request_type}: {details or 'No details provided'}"
+    if location:
+        description += f" Location: {location}."
     return date_text, description, signature
 
 
@@ -85,10 +94,10 @@ def _draw_report_page_header(pdf, month, year):
 
     month_label = datetime(year, month, 1).strftime("%B %Y")
     pdf.setFillColor(white)
-    pdf.rect(335, 814, 205, 18, fill=1, stroke=0)
+    pdf.rect(335, 811, 205, 18, fill=1, stroke=0)
     pdf.setFillColor(black)
     pdf.setFont("Helvetica-Oblique", 8)
-    pdf.drawRightString(TABLE_RIGHT, 820.28, month_label)
+    pdf.drawRightString(TABLE_RIGHT, 817.47, month_label)
 
     pdf.setStrokeColor(black)
     pdf.setLineWidth(1)
@@ -102,7 +111,7 @@ def _draw_report_page_header(pdf, month, year):
 def _draw_report_column_headers(pdf):
     pdf.setFillColor(black)
     pdf.setFont("Helvetica-Bold", 10)
-    header_y = 791.78
+    header_y = 788.97
     headers = (("DATE", 10), ("WORK DESCRIPTION", 10), ("REQUESTOR'S SIGNATURE", 8.5))
     for index, (label, font_size) in enumerate(headers):
         pdf.setFont("Helvetica-Bold", font_size)
@@ -119,14 +128,14 @@ def _report_pages(rows):
     for request, finished_at in rows:
         date_text, description, signature = _report_row_data(request, finished_at)
         work_lines = _wrapped_lines(
-            [description], TABLE_COLUMNS[2] - TABLE_COLUMNS[1] - 12, 7
+            [description], TABLE_COLUMNS[2] - TABLE_COLUMNS[1] - 12, 8
         )
         signature_lines = _wrapped_lines(
             [signature], TABLE_COLUMNS[3] - TABLE_COLUMNS[2] - 10, 7
         )
         height = max(
             ROW_HEIGHT,
-            len(work_lines) * 8 + 8,
+            len(work_lines) * 9 + 8,
             len(signature_lines) * 8 + 8,
         )
         row_data.append((date_text, work_lines, signature_lines, height))
@@ -135,7 +144,7 @@ def _report_pages(rows):
     current_page = []
     used_height = 0
     for item in row_data:
-        if current_page and used_height + item[3] > available_height:
+        if current_page and used_height + item[3] > available_height + 1e-6:
             pages.append(current_page)
             current_page = []
             used_height = 0
@@ -170,11 +179,16 @@ def _build_monthly_pdf(rows, month, year):
             pdf.setFont("Helvetica", 8)
             pdf.drawCentredString((TABLE_COLUMNS[0] + TABLE_COLUMNS[1]) / 2, bottom + row_height / 2 - 3, date_text)
 
-            pdf.setFont("Helvetica", 7)
-            line_y = y - 10
+            pdf.setFont("Helvetica", 8)
+            work_text_height = len(work_lines) * 9
+            line_y = bottom + (row_height + work_text_height) / 2 - 8.5
             for line in work_lines:
-                pdf.drawString(TABLE_COLUMNS[1] + 6, line_y, line)
-                line_y -= 8
+                pdf.drawCentredString(
+                    (TABLE_COLUMNS[1] + TABLE_COLUMNS[2]) / 2,
+                    line_y,
+                    line,
+                )
+                line_y -= 9
 
             if signature_lines:
                 pdf.setFont("Helvetica-Bold", 7)
@@ -188,6 +202,16 @@ def _build_monthly_pdf(rows, month, year):
                     )
                     signature_y -= 8
             y = bottom
+        if y > TABLE_BOTTOM + 1:
+            pdf.setFillColor(white)
+            pdf.rect(
+                TABLE_LEFT - 1,
+                TABLE_BOTTOM - 1,
+                TABLE_RIGHT - TABLE_LEFT + 2,
+                3,
+                fill=1,
+                stroke=0,
+            )
         _draw_report_column_headers(pdf)
         pdf.showPage()
     pdf.save()
@@ -195,9 +219,20 @@ def _build_monthly_pdf(rows, month, year):
     overlay_buffer.seek(0)
     overlays = PdfReader(overlay_buffer)
     writer = PdfWriter()
+    scale = min(A4[0] / page_width, A4[1] / page_height)
+    translate_x = (A4[0] - page_width * scale) / 2
+    translate_y = (A4[1] - page_height * scale) / 2
     for overlay in overlays.pages:
-        writer.add_page(PdfReader(str(REPORT_TEMPLATE)).pages[0])
-        writer.pages[-1].merge_page(overlay)
+        source_writer = PdfWriter()
+        source_writer.add_page(PdfReader(str(REPORT_TEMPLATE)).pages[0])
+        template_page = source_writer.pages[0]
+        template_page.merge_page(overlay)
+        a4_page = writer.add_blank_page(width=A4[0], height=A4[1])
+        a4_page.merge_transformed_page(
+            template_page,
+            Transformation().scale(scale).translate(translate_x, translate_y),
+        )
+        writer.add_page(a4_page)
 
     output = BytesIO()
     writer.write(output)
@@ -215,24 +250,169 @@ def monthly_pdf(month: int, year: int, db: Session = Depends(get_db),
     return StreamingResponse(buffer, media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename=evsu_monthly_accomplishment_report_{year}_{month:02}.pdf"})
 
+
+def _set_cell_shading(cell, fill):
+    shading = OxmlElement("w:shd")
+    shading.set(qn("w:fill"), fill)
+    cell._tc.get_or_add_tcPr().append(shading)
+
+
+def _set_table_borders(table, value):
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        border = OxmlElement(f"w:{edge}")
+        border.set(qn("w:val"), value)
+        borders.append(border)
+    table._tbl.tblPr.append(borders)
+
+
+def _format_docx_cell(cell, text, *, bold=False, font_size=8, alignment=WD_ALIGN_PARAGRAPH.CENTER):
+    cell.text = ""
+    cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+    paragraph = cell.paragraphs[0]
+    paragraph.alignment = alignment
+    paragraph.paragraph_format.space_before = Pt(0)
+    paragraph.paragraph_format.space_after = Pt(0)
+    run = paragraph.add_run(text)
+    run.bold = bold
+    run.font.name = "Arial"
+    run.font.size = Pt(font_size)
+
+
+def _add_signature_block(cell, label, name, caption, *, prepared=False):
+    _format_docx_cell(cell, label, bold=True, font_size=9)
+    paragraph = cell.add_paragraph()
+    paragraph.paragraph_format.space_before = Pt(22)
+    paragraph.paragraph_format.space_after = Pt(0)
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    if not prepared:
+        run = paragraph.add_run(name)
+        run.bold = True
+        run.font.name = "Arial"
+        run.font.size = Pt(9)
+    line = cell.add_paragraph("________________________________")
+    line.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    line.paragraph_format.space_before = Pt(0)
+    line.paragraph_format.space_after = Pt(0)
+    caption_paragraph = cell.add_paragraph(caption)
+    caption_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    caption_paragraph.paragraph_format.space_before = Pt(0)
+    caption_paragraph.paragraph_format.space_after = Pt(0)
+    for paragraph in (line, caption_paragraph):
+        for run in paragraph.runs:
+            run.font.name = "Arial"
+            run.font.size = Pt(8)
+
+
 @router.get("/monthly.docx")
 def monthly_docx(month: int, year: int, db: Session = Depends(get_db),
                  user: User = Depends(require_roles("maintenance_secretary"))):
     if month < 1 or month > 12:
         raise HTTPException(400, "Month must be 1 to 12")
-    rows = report_rows(db, month, year)
+    rows = finished_report_rows(db, month, year)
+    template_page = PdfReader(str(REPORT_TEMPLATE)).pages[0]
+    template_images = sorted(
+        template_page.images,
+        key=lambda image: image.image.width * image.image.height,
+        reverse=True,
+    )
+    if len(template_images) < 2:
+        raise HTTPException(500, "The report template is missing its header or footer artwork.")
+
     doc = Document()
-    doc.add_heading(f"EVSU Maintenance Accomplishment Report - {month}/{year}", 0)
-    doc.add_paragraph(f"Total requests: {len(rows)}")
-    table = doc.add_table(rows=1, cols=4)
-    table.style = "Light Shading Accent 1"
-    cells = table.rows[0].cells
-    for c, value in zip(cells, ["Request ID", "Type", "Location", "Status"]):
-        c.text = value
-    for r in rows:
+    section = doc.sections[0]
+    section.page_width = Mm(210)
+    section.page_height = Mm(297)
+    section.top_margin = Mm(39)
+    section.bottom_margin = Mm(25)
+    section.left_margin = Mm(12)
+    section.right_margin = Mm(12)
+    section.header_distance = Mm(5)
+    section.footer_distance = Mm(5)
+
+    header = section.header.paragraphs[0]
+    header.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    header.add_run().add_picture(BytesIO(template_images[0].data), width=Mm(180))
+    footer = section.footer.paragraphs[0]
+    footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    footer.add_run().add_picture(BytesIO(template_images[1].data), width=Mm(110))
+
+    normal_style = doc.styles["Normal"]
+    normal_style.font.name = "Arial"
+    normal_style.font.size = Pt(9)
+
+    title = doc.add_paragraph()
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title.paragraph_format.space_after = Pt(3)
+    title_run = title.add_run("MONTHLY ACCOMPLISHMENT REPORT")
+    title_run.bold = True
+    title_run.font.name = "Arial"
+    title_run.font.size = Pt(15)
+
+    office = doc.add_paragraph()
+    office.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    office.paragraph_format.space_after = Pt(14)
+    office_run = office.add_run("Maintenance and Engineering Services Office")
+    office_run.font.name = "Arial"
+    office_run.font.size = Pt(11)
+
+    month_label = doc.add_paragraph()
+    month_label.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    month_label.paragraph_format.space_after = Pt(5)
+    month_run = month_label.add_run(datetime(year, month, 1).strftime("%B %Y"))
+    month_run.italic = True
+    month_run.font.name = "Arial"
+    month_run.font.size = Pt(8)
+
+    table = doc.add_table(rows=1, cols=3)
+    table.style = "Table Grid"
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    column_widths = (Mm(35), Mm(103), Mm(48))
+    header_cells = table.rows[0].cells
+    for cell, width, label in zip(
+        header_cells,
+        column_widths,
+        ("DATE", "WORK DESCRIPTION", "REQUESTOR'S SIGNATURE"),
+    ):
+        cell.width = width
+        _set_cell_shading(cell, "E8E8E8")
+        _format_docx_cell(cell, label, bold=True, font_size=9)
+    header_properties = OxmlElement("w:tblHeader")
+    header_properties.set(qn("w:val"), "true")
+    table.rows[0]._tr.get_or_add_trPr().append(header_properties)
+
+    for request, finished_at in rows:
+        date_text, description, signature = _report_row_data(request, finished_at)
         cells = table.add_row().cells
-        for c, value in zip(cells, [r.request_code, r.request_type, r.location, r.status]):
-            c.text = str(value)
+        for cell, width, value in zip(
+            cells,
+            column_widths,
+            (date_text, description, signature),
+        ):
+            cell.width = width
+            _format_docx_cell(cell, value, font_size=8)
+
+    signatures = doc.add_table(rows=1, cols=2)
+    signatures.alignment = WD_TABLE_ALIGNMENT.CENTER
+    signatures.autofit = False
+    for cell, width in zip(signatures.rows[0].cells, (Mm(93), Mm(93))):
+        cell.width = width
+    _set_table_borders(signatures, "nil")
+    _add_signature_block(
+        signatures.rows[0].cells[0],
+        "Prepared by:",
+        "",
+        "Name and signature",
+        prepared=True,
+    )
+    _add_signature_block(
+        signatures.rows[0].cells[1],
+        "Approved by:",
+        "JUDE J. JABILLES",
+        "Head, MESO",
+    )
+
     buffer = BytesIO()
     doc.save(buffer)
     buffer.seek(0)
