@@ -790,13 +790,8 @@ topbar {
   padding: 55px;
   color: white;
   background:
-<<<<<<< HEAD
-    linear-gradient(120deg, rgba(75, 20, 36, 0.72), rgba(125, 48, 68, 0.52)),
-    url("/static/EVSU_background.png") center/cover no-repeat;
-=======
     linear-gradient(120deg, rgba(75, 20, 36, 0.94), rgba(125, 48, 68, 0.83)),
     url("/static/EVSU%20background.png") center/cover no-repeat;
->>>>>>> 7570a12ef62894d3d1909daa1d81540b2e78eb86
   display: flex;
   flex-direction: column;
   justify-content: center;

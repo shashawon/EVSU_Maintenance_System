@@ -30,6 +30,7 @@ PowerShell:
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+python -m playwright install chromium
 Copy-Item .env.example .env
 ```
 
@@ -177,8 +178,8 @@ Reports:
 - GET `/reports/monthly.pdf?month=12&year=2026`
 - GET `/reports/monthly.docx?month=12&year=2026`
 
-The monthly PDF uses the supplied MESO template artwork and fits each page to A4, with up to 13 standard-height rows per page and additional pages as needed. The monthly DOCX follows the same A4 report structure, using the template's header/footer artwork, columns, and prepared/approved blocks. Both formats create one table row per resolved request completed in the selected month. Requests submitted by a Department Secretary show that secretary's name in uppercase in the Requestor's Signature column; other requester signature cells remain blank.
-Generated report text uses Calibri 9 pt. PDF generation requires Calibri installed in the Windows Fonts directory; the template's embedded artwork remains unchanged.
+The monthly PDF is rendered from a Jinja2 HTML template by Playwright; the editable DOCX is rendered from a Word template by docxtpl. Both outputs use the same prepared report data from `app/services/report_service.py`, including resolved requests completed in the selected month, formatted work descriptions, locations, and signature details. Install the Playwright Chromium browser once with the command above before generating PDFs.
+The PDF template uses Legal portrait sizing and embeds the EVSU letterhead and footer artwork.
 
 ## 10. Workflow
 
