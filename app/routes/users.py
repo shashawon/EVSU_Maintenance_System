@@ -75,14 +75,25 @@ def create_role_account(data: StaffCreate, db: Session = Depends(get_db),
                 is_verified=True, is_active=True)
     db.add(user)
     db.flush()
+    staff_profile = None
     if data.role == "department_secretary":
         db.add(DepartmentSecretaryProfile(user_id=user.id, department_name=data.department_name))
     else:
-        db.add(MaintenanceStaffProfile(user_id=user.id, specialization=data.specialization,
-                                       contact_number=data.contact_number))
+        staff_profile = MaintenanceStaffProfile(
+            user_id=user.id,
+            specialization=data.specialization,
+            contact_number=data.contact_number,
+        )
+        db.add(staff_profile)
+    db.flush()
+    staff_profile_id = staff_profile.id if staff_profile else None
     db.add(AuditLog(user_id=admin.id, action="create_account", details=f"Created {data.role}: {email}"))
     db.commit()
-    return {"message": "Account created", "user_id": user.id}
+    return {
+        "message": "Account created",
+        "user_id": user.id,
+        "staff_profile_id": staff_profile_id,
+    }
 
 @router.patch("/{user_id}/active")
 def set_active(user_id: int, active: bool, db: Session = Depends(get_db),

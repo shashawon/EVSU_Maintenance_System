@@ -1,4 +1,5 @@
 from io import BytesIO
+from datetime import datetime
 import os
 import tempfile
 import unittest
@@ -26,6 +27,7 @@ from app.routes.requests import (
     DepartmentReview,
     StatusUpdate,
     TriageForward,
+    VerificationReview,
     assign_staff,
     cancel_request,
     create_request,
@@ -34,7 +36,10 @@ from app.routes.requests import (
     get_request,
     save_uploaded_photo,
     staff_update,
+    unassign_staff,
     visible_query,
+    request_dict,
+    verify_completion,
 )
 import app.routes.requests as requests_router
 from app.routes.departments import (
@@ -155,6 +160,97 @@ class DepartmentRoutingTests(unittest.TestCase):
         self.assertIsNone(history.old_status)
         self.assertEqual(history.new_status, "under_department_review")
 
+    def test_request_history_is_sorted_newest_first_with_id_tiebreaker(self):
+        result = self.submit()
+        request = self.db.query(MaintenanceRequest).filter_by(id=result["id"]).one()
+        timestamp = datetime(2030, 1, 1)
+        first = RequestStatusHistory(
+            request_id=request.id,
+            changed_by=self.student.id,
+            old_status="submitted",
+            new_status="first",
+            changed_at=timestamp,
+        )
+        second = RequestStatusHistory(
+            request_id=request.id,
+            changed_by=self.student.id,
+            old_status="first",
+            new_status="second",
+            changed_at=timestamp,
+        )
+        self.db.add_all((first, second))
+        self.db.flush()
+
+        history = request_dict(request)["history"]
+
+        self.assertEqual([entry["new_status"] for entry in history[:2]], ["second", "first"])
+
+    def test_verify_completion_accepts_legacy_query_parameters(self):
+        request = MaintenanceRequest(
+            request_code="WRF-VERIFY001",
+            submitted_by=self.student.id,
+            request_type="Electrical",
+            location="IT Building",
+            description="Ready for review",
+            status="awaiting_verification",
+        )
+        self.db.add(request)
+        self.db.commit()
+
+        with patch.object(requests_router, "notify"):
+            result = verify_completion(
+                request.id,
+                data=None,
+                approved=True,
+                remarks="Verified via legacy query",
+                db=self.db,
+                user=self.admin,
+            )
+
+        self.assertEqual(result["status"], "resolved")
+        history = self.db.query(RequestStatusHistory).filter_by(request_id=request.id).one()
+        self.assertEqual(history.remarks, "Verified via legacy query")
+
+    def test_verify_completion_prefers_json_body_over_query_parameters(self):
+        request = MaintenanceRequest(
+            request_code="WRF-VERIFY002",
+            submitted_by=self.student.id,
+            request_type="Electrical",
+            location="IT Building",
+            description="Needs additional work",
+            status="awaiting_verification",
+        )
+        self.db.add(request)
+        self.db.commit()
+
+        with patch.object(requests_router, "notify"):
+            result = verify_completion(
+                request.id,
+                data=VerificationReview(approved=False, remarks="Needs additional work"),
+                approved=True,
+                remarks="Ignored query remark",
+                db=self.db,
+                user=self.admin,
+            )
+
+        self.assertEqual(result["status"], "in_progress")
+        history = self.db.query(RequestStatusHistory).filter_by(request_id=request.id).one()
+        self.assertEqual(history.remarks, "Needs additional work")
+
+    def test_verify_completion_requires_approved(self):
+        with self.assertRaises(HTTPException) as error:
+            verify_completion(
+                1,
+                data=None,
+                approved=None,
+                remarks=None,
+                db=self.db,
+                user=self.admin,
+            )
+
+        self.assertEqual(error.exception.status_code, 422)
+        self.assertEqual(error.exception.detail, "approved is required")
+
     def test_additional_assignment_preserves_in_progress_status(self):
         staff_user = self.make_user("maintenance_staff", "additional-staff@example.test")
         staff_profile = MaintenanceStaffProfile(user_id=staff_user.id)
@@ -181,6 +277,131 @@ class DepartmentRoutingTests(unittest.TestCase):
         self.assertEqual(request.status, "in_progress")
         self.assertEqual(history.old_status, "in_progress")
         self.assertEqual(history.new_status, "in_progress")
+
+    def test_unassigning_last_staff_reverts_request_to_approved(self):
+        staff_user = self.make_user("maintenance_staff", "remove-last@example.test")
+        staff_profile = MaintenanceStaffProfile(user_id=staff_user.id)
+        request = MaintenanceRequest(
+            request_code="WRF-REMOVE001",
+            submitted_by=self.student.id,
+            request_type="Electrical",
+            location="IT Building",
+            description="Remove final assignment",
+            status="assigned",
+        )
+        self.db.add_all((staff_profile, request))
+        self.db.flush()
+        self.db.add(
+            MaintenanceAssignment(
+                request_id=request.id,
+                staff_id=staff_profile.id,
+                assigned_by=self.admin.id,
+            )
+        )
+        self.db.commit()
+
+        result = unassign_staff(
+            request.id, staff_profile.id, self.db, self.admin
+        )
+
+        self.assertEqual(result, {"message": "Staff member unassigned", "status": "approved"})
+        self.assertEqual(
+            self.db.query(MaintenanceAssignment).filter_by(request_id=request.id).count(),
+            0,
+        )
+        history = self.db.query(RequestStatusHistory).filter_by(request_id=request.id).one()
+        self.assertEqual(history.old_status, "assigned")
+        self.assertEqual(history.new_status, "approved")
+        self.assertEqual(history.remarks, "Unassigned Maintenance_Staff Test")
+
+    def test_unassigning_staff_preserves_in_progress_with_other_assignments(self):
+        removable_user = self.make_user("maintenance_staff", "remove-one@example.test")
+        active_user = self.make_user("maintenance_staff", "keep-one@example.test")
+        removable_profile = MaintenanceStaffProfile(user_id=removable_user.id)
+        active_profile = MaintenanceStaffProfile(user_id=active_user.id)
+        request = MaintenanceRequest(
+            request_code="WRF-REMOVE002",
+            submitted_by=self.student.id,
+            request_type="Electrical",
+            location="IT Building",
+            description="Keep an active assignment",
+            status="in_progress",
+        )
+        self.db.add_all((removable_profile, active_profile, request))
+        self.db.flush()
+        self.db.add_all(
+            (
+                MaintenanceAssignment(
+                    request_id=request.id,
+                    staff_id=removable_profile.id,
+                    assigned_by=self.admin.id,
+                ),
+                MaintenanceAssignment(
+                    request_id=request.id,
+                    staff_id=active_profile.id,
+                    assigned_by=self.admin.id,
+                    acknowledged=True,
+                ),
+            )
+        )
+        self.db.commit()
+
+        result = unassign_staff(
+            request.id, removable_profile.id, self.db, self.admin
+        )
+
+        self.assertEqual(result["status"], "in_progress")
+        remaining = (
+            self.db.query(MaintenanceAssignment)
+            .filter_by(request_id=request.id)
+            .all()
+        )
+        self.assertEqual([assignment.staff_id for assignment in remaining], [active_profile.id])
+        history = self.db.query(RequestStatusHistory).filter_by(request_id=request.id).one()
+        self.assertEqual(history.old_status, "in_progress")
+        self.assertEqual(history.new_status, "in_progress")
+
+    def test_unassign_rejects_staff_who_acknowledged_or_completed_work(self):
+        for index, (acknowledged, completed_at) in enumerate(
+            ((True, None), (False, datetime(2026, 1, 1))),
+            start=1,
+        ):
+            staff_user = self.make_user(
+                "maintenance_staff", f"started-{index}@example.test"
+            )
+            staff_profile = MaintenanceStaffProfile(user_id=staff_user.id)
+            request = MaintenanceRequest(
+                request_code=f"WRF-REMOVE00{index + 2}",
+                submitted_by=self.student.id,
+                request_type="Electrical",
+                location="IT Building",
+                description="Work already started or completed",
+                status="in_progress",
+            )
+            self.db.add_all((staff_profile, request))
+            self.db.flush()
+            self.db.add(
+                MaintenanceAssignment(
+                    request_id=request.id,
+                    staff_id=staff_profile.id,
+                    assigned_by=self.admin.id,
+                    acknowledged=acknowledged,
+                    completed_at=completed_at,
+                )
+            )
+            self.db.commit()
+
+            with self.assertRaises(HTTPException) as error:
+                unassign_staff(
+                    request.id, staff_profile.id, self.db, self.admin
+                )
+
+            self.assertEqual(error.exception.status_code, 400)
+            self.assertEqual(
+                error.exception.detail,
+                "Cannot remove a staff member who has already started or completed work",
+            )
+            self.db.rollback()
 
     def test_staff_can_acknowledge_while_another_assignment_is_in_progress(self):
         staff_user = self.make_user("maintenance_staff", "worker@example.test")

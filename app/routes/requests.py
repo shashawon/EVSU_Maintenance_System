@@ -1,6 +1,15 @@
 import os, uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    UploadFile,
+)
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.database import get_db
@@ -129,6 +138,14 @@ def list_requests(db: Session = Depends(get_db), user: User = Depends(get_curren
     return [request_dict(r) for r in rows]
 
 def request_dict(r):
+    history = sorted(
+        r.histories,
+        key=lambda h: (
+            h.changed_at.timestamp() if h.changed_at else float("-inf"),
+            h.id or 0,
+        ),
+        reverse=True,
+    )
     return {
         "id": r.id, "request_code": r.request_code, "submitted_by": r.submitted_by,
         "submitter": f"{r.submitter.first_name} {r.submitter.last_name}" if r.submitter else "",
@@ -167,7 +184,7 @@ def request_dict(r):
                          f"{h.new_secretary.user.first_name} {h.new_secretary.user.last_name}"
                          if h.new_secretary and h.new_secretary.user else None
                      ),
-                     "changed_at": h.changed_at.isoformat() if h.changed_at else None} for h in r.histories],
+                     "changed_at": h.changed_at.isoformat() if h.changed_at else None} for h in history],
         "assignments": [{"id": a.id, "staff_profile_id": a.staff_id,
                          "staff_name": f"{a.staff_profile.user.first_name} {a.staff_profile.user.last_name}" if a.staff_profile and a.staff_profile.user else "",
                          "acknowledged": a.acknowledged, "completion_remarks": a.completion_remarks,
@@ -403,9 +420,17 @@ def maintenance_decision(request_id: int, data: Decision, db: Session = Depends(
 def assign_staff(request_id: int, data: AssignmentInput, db: Session = Depends(get_db),
                  user: User = Depends(require_roles("maintenance_secretary"))):
     req = db.query(MaintenanceRequest).filter_by(id=request_id).first()
+    if not req:
+        raise HTTPException(404, "Request not found")
     staff = db.query(MaintenanceStaffProfile).filter_by(id=data.staff_profile_id).first()
-    if not req or not staff:
-        raise HTTPException(404, "Request or staff profile not found")
+    if not staff:
+        staff = db.query(MaintenanceStaffProfile).filter_by(
+            user_id=data.staff_profile_id
+        ).first()
+    if not staff:
+        raise HTTPException(404, "Maintenance staff profile not found")
+    if not staff.user or not staff.user.is_active or not staff.user.is_verified:
+        raise HTTPException(400, "Staff account is inactive or unverified")
     if req.status not in ("approved", "assigned", "in_progress"):
         raise HTTPException(400, "Only approved, assigned, or in-progress requests can be assigned")
     if any(a.staff_id == staff.id for a in req.assignments):
@@ -419,6 +444,55 @@ def assign_staff(request_id: int, data: AssignmentInput, db: Session = Depends(g
     db.commit()
     notify(db, staff.user_id, "New maintenance assignment", f"You have been assigned {req.request_code}")
     return {"message": "Staff assigned successfully"}
+
+@router.delete("/{request_id}/assign/{staff_profile_id}")
+def unassign_staff(
+    request_id: int,
+    staff_profile_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("maintenance_secretary")),
+):
+    req = db.query(MaintenanceRequest).filter_by(id=request_id).first()
+    if not req:
+        raise HTTPException(404, "Request not found")
+    if req.status not in ("assigned", "in_progress"):
+        raise HTTPException(400, "Cannot unassign staff from a request in its current status")
+
+    assignment = (
+        db.query(MaintenanceAssignment)
+        .filter_by(request_id=request_id, staff_id=staff_profile_id)
+        .first()
+    )
+    if not assignment:
+        raise HTTPException(404, "Staff assignment not found")
+    if assignment.acknowledged is not False or assignment.completed_at is not None:
+        raise HTTPException(400, "Cannot remove a staff member who has already started or completed work")
+
+    staff_name = (
+        f"{assignment.staff_profile.user.first_name} "
+        f"{assignment.staff_profile.user.last_name}"
+    )
+    staff_user_id = assignment.staff_profile.user_id
+    db.delete(assignment)
+    db.flush()
+
+    remaining_assignments = (
+        db.query(MaintenanceAssignment)
+        .filter_by(request_id=request_id)
+        .count()
+    )
+    new_status = req.status if remaining_assignments else "approved"
+    record_status(
+        db, req, user, new_status,
+        remarks=f"Unassigned {staff_name}",
+    )
+    notify(
+        db, staff_user_id, "Assignment removed",
+        f"Your assignment for {req.request_code} was removed.",
+        commit=False,
+    )
+    db.commit()
+    return {"message": "Staff member unassigned", "status": req.status}
 
 @router.post("/{request_id}/staff-update")
 def staff_update(request_id: int, data: StatusUpdate, db: Session = Depends(get_db),
@@ -452,19 +526,33 @@ def staff_update(request_id: int, data: StatusUpdate, db: Session = Depends(get_
     return {"message": "Work status updated"}
 
 @router.post("/{request_id}/verify-completion")
-def verify_completion(request_id: int, data: VerificationReview,
-                      db: Session = Depends(get_db), user: User = Depends(require_roles("maintenance_secretary"))):
+def verify_completion(
+    request_id: int,
+    data: VerificationReview | None = Body(None),
+    approved: bool | None = Query(None),
+    remarks: str | None = Query(None),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("maintenance_secretary")),
+):
+    is_approved = data.approved if data is not None else approved
+    final_remarks = (data.remarks if data is not None else remarks) or ""
+    if is_approved is None:
+        raise HTTPException(422, "approved is required")
+
     req = db.query(MaintenanceRequest).filter_by(id=request_id).first()
     if not req:
         raise HTTPException(404, "Request not found")
     if req.status != "awaiting_verification":
         raise HTTPException(400, "No completion is awaiting verification")
-    if data.approved:
-        record_status(db, req, user, "resolved", data.remarks or "Completion verified")
+    if is_approved:
+        record_status(db, req, user, "resolved", final_remarks or "Completion verified")
         for a in req.assignments:
             a.completed_at = datetime.now(timezone.utc)
     else:
-        record_status(db, req, user, "in_progress", data.remarks or "Completion requires more work")
+        record_status(
+            db, req, user, "in_progress",
+            final_remarks or "Completion requires more work",
+        )
         for a in req.assignments:
             a.completed_at = None
     db.commit()

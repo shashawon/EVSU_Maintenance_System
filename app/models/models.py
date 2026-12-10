@@ -1,6 +1,6 @@
 from sqlalchemy import (
     Column, Integer, String, Boolean, DateTime, ForeignKey, Text,
-    Date, Numeric
+    Date, Numeric, UniqueConstraint
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -154,6 +154,9 @@ class RequestStatusHistory(Base):
 
 class MaintenanceAssignment(Base):
     __tablename__ = "maintenance_assignments"
+    __table_args__ = (
+        UniqueConstraint("request_id", "staff_id", name="uq_request_staff_assignment"),
+    )
     id = Column(Integer, primary_key=True)
     request_id = Column(Integer, ForeignKey("maintenance_requests.id", ondelete="CASCADE"), nullable=False)
     staff_id = Column(Integer, ForeignKey("maintenance_staff_profiles.id"), nullable=False)
