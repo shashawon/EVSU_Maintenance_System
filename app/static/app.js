@@ -378,24 +378,28 @@ async function dashboard() {
   const counts = {
     total: currentRequests.length,
     pending: currentRequests.filter(
-      (r) => !["resolved", "rejected", "cancelled"].includes(r.status),
+      (r) => !["resolved", "rejected", "cancelled", "in_progress"].includes(r.status),
     ).length,
     in_progress: currentRequests.filter((r) => r.status === "in_progress")
       .length,
     resolved: currentRequests.filter((r) => r.status === "resolved").length,
   };
-  const cards = [
-    ["Total Requests", counts.total],
-    ["Pending / Active", counts.pending],
-    ["In Progress", counts.in_progress],
-    ["Resolved", counts.resolved],
-  ];
-  $("dashboard-cards").innerHTML = cards
-    .map(
-      (c) =>
-        `<div class="card"><small>${c[0]}</small><strong>${c[1]}</strong></div>`,
-    )
-    .join("");
+  $("dashboard-cards").className = "dashboard-summary-shell";
+  $("dashboard-cards").innerHTML = `
+    <div class="dashboard-summary">
+      <article class="dashboard-total-card">
+        <strong class="dashboard-total-value">${counts.total}</strong>
+        <div class="dashboard-total-meta">
+          <span>Total Requests</span>
+        </div>
+      </article>
+      <div class="dashboard-status-list">
+        <div class="dashboard-status-card"><span class="dashboard-status-badge pending" aria-hidden="true"></span><strong>${counts.pending}</strong><span>Pending</span></div>
+        <div class="dashboard-status-card"><span class="dashboard-status-badge in-progress" aria-hidden="true"></span><strong>${counts.in_progress}</strong><span>In Progress</span></div>
+        <div class="dashboard-status-card"><span class="dashboard-status-badge resolved" aria-hidden="true"></span><strong>${counts.resolved}</strong><span>Resolved</span></div>
+      </div>
+    </div>
+`;
   const intro =
     currentUser.role === "student"
       ? "Report campus maintenance issues and track your requests."
@@ -974,7 +978,7 @@ function profilePage() {
     .map(
       ([key, value]) => `
       <div class="profile-detail-row">
-        <span>${escapeHtml(key.replaceAll("_", " "))}</span>
+        <span>${escapeHtml(key === "department_name" ? "Department" : key.replaceAll("_", " "))}</span>
         ${key === "Account Status"
           ? `<strong class="verified-status ${currentUser.is_verified ? "verified" : "unverified"}">${currentUser.is_verified ? "Verified &#10003;" : "Not Verified"}</strong>`
           : `<strong>${escapeHtml(value ?? "Not provided")}</strong>`}
@@ -1075,7 +1079,7 @@ async function departmentAssignmentPage() {
   const status = profile.assignment_status || "unassigned";
   if (status === "pending") {
     $("main-content").innerHTML =
-      '<div class="detail-card"><h2>Assignment pending approval</h2><p>Your department selection has been sent to the Maintenance Secretary. Department requests will become available after approval.</p></div>';
+      '<div class="detail-card"><h2>Assignment Pending Approval</h2><p>Your department selection has been sent to the Maintenance Secretary. Department requests will become available after approval.</p></div>';
     return;
   }
   const departments = await api("/departments");
