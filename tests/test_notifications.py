@@ -16,6 +16,15 @@ from app.services.notifications import notify
 
 
 class NotificationManagementTests(unittest.TestCase):
+    def test_notification_model_matches_request_schema(self):
+        request_id = Notification.__table__.c.request_id
+        request_fk = next(iter(request_id.foreign_keys))
+
+        self.assertEqual(Notification.__tablename__, "notifications")
+        self.assertEqual(request_fk.target_fullname, "maintenance_requests.id")
+        self.assertEqual(request_fk.ondelete, "CASCADE")
+        self.assertIn("deleted_at", Notification.__table__.c)
+
     def setUp(self):
         self.engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(self.engine)

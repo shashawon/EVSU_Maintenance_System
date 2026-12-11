@@ -2,6 +2,7 @@ import os
 from dotenv import load_dotenv
 from pathlib import Path
 from fastapi import FastAPI
+from sqlalchemy import text
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from app.database import Base, engine, SessionLocal
@@ -28,6 +29,58 @@ app.include_router(requests.router)
 app.include_router(notifications.router)
 app.include_router(reports.router)
 app.include_router(departments.router)
+
+@app.on_event("startup")
+def sync_notification_schema():
+    with engine.begin() as connection:
+        connection.execute(text(
+            "ALTER TABLE notifications "
+            "ADD COLUMN IF NOT EXISTS request_id INTEGER"
+        ))
+        connection.execute(text(
+            "ALTER TABLE notifications "
+            "ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ"
+        ))
+        connection.execute(text("""
+            DO $$
+            DECLARE
+                notification_fk RECORD;
+            BEGIN
+                FOR notification_fk IN
+                    SELECT conname, confdeltype
+                    FROM pg_constraint
+                    WHERE conrelid = 'notifications'::regclass
+                      AND confrelid = 'maintenance_requests'::regclass
+                      AND contype = 'f'
+                LOOP
+                    IF notification_fk.confdeltype <> 'c' THEN
+                        EXECUTE format(
+                            'ALTER TABLE notifications DROP CONSTRAINT %I',
+                            notification_fk.conname
+                        );
+                    END IF;
+                END LOOP;
+
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM pg_constraint
+                    WHERE conrelid = 'notifications'::regclass
+                      AND confrelid = 'maintenance_requests'::regclass
+                      AND contype = 'f'
+                      AND confdeltype = 'c'
+                ) THEN
+                    ALTER TABLE notifications
+                        ADD CONSTRAINT fk_notifications_request_id
+                        FOREIGN KEY (request_id)
+                        REFERENCES maintenance_requests(id)
+                        ON DELETE CASCADE;
+                END IF;
+            END $$;
+        """))
+        connection.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_notifications_request_id "
+            "ON notifications(request_id)"
+        ))
 
 # @app.on_event("startup")
 # def bootstrap_maintenance_secretary():

@@ -2,6 +2,7 @@ let token = localStorage.getItem("evsu_token");
 let currentUser = null;
 let currentRequests = [];
 let departmentSecretaryRows = [];
+let currentPage = "";
 let notificationRows = [];
 let notificationFilter = "all";
 let undoBannerTimeout = null;
@@ -221,7 +222,7 @@ async function loadApp() {
     buildNavigation();
     await updateUnreadCount();
     if (!window.notificationPolling) {
-      window.notificationPolling = window.setInterval(updateUnreadCount, 30000);
+      window.notificationPolling = window.setInterval(pollNotifications, 30000);
     }
     if (
       currentUser.role === "department_secretary" &&
@@ -300,6 +301,7 @@ function setActiveNav(name) {
     .forEach((b) => b.classList.toggle("active", b.dataset.page === name));
 }
 async function showPage(name) {
+  currentPage = name;
   setActiveNav(name);
   setSidebarOpen(false);
   $("page-title").textContent = name;
@@ -925,7 +927,7 @@ async function undoClearNotifications() {
   }
 }
 
-async function updateUnreadCount() {
+async function updateUnreadCount({ quiet = false } = {}) {
   if (!token || !$("notification-badge")) return;
   try {
     const result = await api("/notifications/unread-count");
@@ -935,7 +937,26 @@ async function updateUnreadCount() {
     badge.classList.toggle("hidden", count === 0);
     badge.setAttribute("aria-label", `${count} unread notifications`);
   } catch (error) {
-    showError("Unable to refresh notifications", error.message);
+    if (quiet) {
+      console.warn("Unable to refresh notification count:", error);
+    } else {
+      showError("Unable to refresh notifications", error.message);
+    }
+  }
+}
+
+async function pollNotifications() {
+  if (!token) return;
+  await updateUnreadCount({ quiet: true });
+  if (currentPage !== "Notifications") return;
+  try {
+    const refreshedRows = await api("/notifications");
+    if (JSON.stringify(refreshedRows) !== JSON.stringify(notificationRows)) {
+      notificationRows = refreshedRows;
+      renderNotifications();
+    }
+  } catch (error) {
+    console.warn("Unable to refresh notification list:", error);
   }
 }
 $("undo-clear").addEventListener("click", undoClearNotifications);

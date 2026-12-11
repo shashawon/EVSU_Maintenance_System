@@ -185,7 +185,7 @@ class Notification(Base):
     __tablename__ = "notifications"
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    request_id = Column(Integer, ForeignKey("maintenance_requests.id", ondelete="SET NULL"), index=True)
+    request_id = Column(Integer, ForeignKey("maintenance_requests.id", ondelete="CASCADE"), index=True)
     title = Column(String(180), nullable=False)
     message = Column(Text, nullable=False)
     is_read = Column(Boolean, default=False)

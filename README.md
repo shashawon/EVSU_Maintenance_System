@@ -51,6 +51,8 @@ Alternatively, open both migration files in pgAdmin and run them in order agains
 columns, foreign keys, and indexes. It preserves old text-based department and
 location values; it does not guess mappings for existing requests or secretary
 accounts. Configure those assignments in the admin screens after migration.
+Application startup also idempotently adds the notification request/deletion
+columns and ensures the request foreign key uses `ON DELETE CASCADE`.
 
 New databases can be initialized with the existing startup table creation.
 `Base.metadata.create_all()` does not replace the migration for an existing
