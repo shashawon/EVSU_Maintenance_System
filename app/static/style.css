@@ -537,6 +537,15 @@ th {
   gap: 8px;
   flex-wrap: wrap;
 }
+.report-controls {
+  align-items: center;
+}
+.report-actions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .toolbar input,
 .toolbar select {
   padding: 9px;

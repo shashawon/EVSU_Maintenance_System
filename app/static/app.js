@@ -1117,7 +1117,7 @@ async function reportsPage() {
       )
       .join(
         "",
-      )}</div><div class="detail-card"><h2>Monthly Accomplishment Report</h2><div class="toolbar"><select id="report-month">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === now.getMonth() + 1 ? "selected" : ""}>${new Date(2000, i, 1).toLocaleString("en", { month: "long" })}</option>`).join("")}</select><input id="report-year" type="number" value="${now.getFullYear()}"><button class="primary" onclick="downloadReport('pdf')">Download PDF</button><button class="action" onclick="downloadReport('docx')">Download DOCX</button></div></div>`;
+      )}</div><div class="detail-card"><h2>Monthly Accomplishment Report</h2><div class="toolbar report-controls"><select id="report-month">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === now.getMonth() + 1 ? "selected" : ""}>${new Date(2000, i, 1).toLocaleString("en", { month: "long" })}</option>`).join("")}</select><input id="report-year" type="number" value="${now.getFullYear()}"><div class="report-actions"><button class="primary" onclick="downloadReport('pdf')">Download PDF</button><button class="action" onclick="downloadReport('docx')">Download DOCX</button></div></div></div>`;
 }
 async function downloadReport(type) {
   try {
