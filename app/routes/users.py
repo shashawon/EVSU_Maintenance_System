@@ -101,6 +101,15 @@ def set_active(user_id: int, active: bool, db: Session = Depends(get_db),
     target = db.query(User).filter_by(id=user_id).first()
     if not target:
         raise HTTPException(404, "User not found")
+    if not active and target.role == "maintenance_secretary" and target.is_active:
+        active_admins = db.query(User).filter_by(
+            role="maintenance_secretary", is_active=True
+        ).count()
+        if active_admins <= 1:
+            raise HTTPException(
+                409,
+                "The only active Maintenance Secretary account cannot be deactivated.",
+            )
     target.is_active = active
     db.add(AuditLog(user_id=admin.id, action="change_account_status", details=f"User {user_id}: active={active}"))
     db.commit()

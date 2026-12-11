@@ -823,11 +823,6 @@ function profilePage() {
             <span><strong>♙</strong> Change Password</span>
             <span>›</span>
           </div>
-
-          <div class="profile-setting-row">
-            <span><strong>▤</strong> Delete Account</span>
-            <span>›</span>
-          </div>
         </div>
 
       </div>

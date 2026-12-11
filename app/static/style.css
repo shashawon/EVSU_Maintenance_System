@@ -786,6 +786,13 @@ th {
   font-size: 13px;
   font-weight: 650;
 }
+.profile-setting-row:last-child {
+  border-bottom: 0;
+}
+.profile-setting-row > span:last-child {
+  font-size: 23px;
+  color: var(--muted);
+}
 /* Responsive profile layout */
 @media (max-width: 900px) {
   .profile-layout {
