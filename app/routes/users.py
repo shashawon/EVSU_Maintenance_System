@@ -18,11 +18,6 @@ class StaffCreate(BaseModel):
     specialization: str | None = None
     contact_number: str | None = None
 
-class NotificationPreferencesInput(BaseModel):
-    new_requests: bool
-    request_updates: bool
-    assignment_changes: bool
-
 @router.get("/me")
 def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     profile = None
@@ -43,7 +38,6 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     "role": user.role,
     "is_verified": user.is_verified,
     "created_at": user.created_at.isoformat() if user.created_at else None,
-    "notification_preferences": user.notification_preferences or {},
     "profile": {
         "id": profile.id,
         **{
@@ -53,16 +47,6 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
         },
     } if profile else {}
 }
-
-@router.patch("/me/notification-preferences")
-def update_notification_preferences(
-    data: NotificationPreferencesInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    user.notification_preferences = data.model_dump()
-    db.commit()
-    return {"notification_preferences": user.notification_preferences}
 
 @router.get("")
 def list_users(db: Session = Depends(get_db), user: User = Depends(require_roles("maintenance_secretary"))):
