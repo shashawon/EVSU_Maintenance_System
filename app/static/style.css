@@ -364,6 +364,15 @@ textarea {
 .table-wrap {
   overflow: auto;
 }
+.dashboard-request-table .table-wrap {
+  max-height: 400px;
+  overflow: auto;
+}
+.dashboard-request-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
 .secretary-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -776,6 +785,81 @@ th {
   border-bottom: 1px solid var(--line);
   font-size: 13px;
   font-weight: 650;
+}
+.notification-preferences-trigger {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.notification-preferences-trigger:hover { color: var(--maroon); }
+.notification-preferences-trigger > span:first-child {
+  display: grid;
+  gap: 5px;
+}
+.notification-preferences-trigger small,
+.preference-option small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.preference-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(39, 35, 42, 0.48);
+}
+.preference-modal {
+  width: min(560px, 100%);
+  max-height: 88vh;
+  overflow: auto;
+  padding: 26px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: white;
+  box-shadow: 0 22px 70px rgba(39, 35, 42, 0.2);
+}
+.preference-modal-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.preference-modal-heading .eyebrow { margin: 0 0 6px; }
+.preference-modal-heading h2 { margin: 0; font-size: 22px; }
+.preference-intro { margin: 16px 0 8px; font-size: 13px; }
+.preference-option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 0;
+  border-bottom: 1px solid #f1ebeb;
+  cursor: pointer;
+}
+.preference-option > span { display: grid; gap: 5px; }
+.preference-option input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  accent-color: var(--maroon);
+}
+.preference-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 9px;
+  padding-top: 20px;
 }
 
 .profile-setting-row:last-child {

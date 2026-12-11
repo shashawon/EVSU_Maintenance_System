@@ -313,7 +313,7 @@ async function dashboard() {
           : "Monitor requests, assign personnel, and verify completed work.";
   $("page-subtitle").textContent = intro;
   $("main-content").innerHTML =
-    `<div class="section-head"><h2>Recent Requests</h2>${["student", "department_secretary"].includes(currentUser.role) ? '<button class="primary" id="new-request">+ Submit Request</button>' : ""}</div><div id="request-table"></div>`;
+    `<div class="section-head"><h2>Recent Requests</h2>${["student", "department_secretary"].includes(currentUser.role) ? '<button class="primary" id="new-request">+ Submit Request</button>' : ""}</div><div id="request-table" class="${currentUser.role === "maintenance_secretary" ? "dashboard-request-table" : ""}"></div>`;
   if ($("new-request")) $("new-request").onclick = requestForm;
   renderRequestTable(currentRequests.slice(0, 8));
 }
@@ -823,10 +823,10 @@ function profilePage() {
             <span><strong>♙</strong> Change Password</span>
             <span>›</span>
           </div>
-          <div class="profile-setting-row">
-            <span><strong>♧</strong> Notification Preferences</span>
-            <span>›</span>
-          </div>
+          <button class="profile-setting-row notification-preferences-trigger" id="notification-preferences" type="button">
+            <span><strong>Notification Preferences</strong><small>Choose which maintenance alerts appear in your inbox.</small></span>
+            <span aria-hidden="true">&rsaquo;</span>
+          </button>
           <div class="profile-setting-row">
             <span><strong>▤</strong> Delete Account</span>
             <span>›</span>
@@ -836,6 +836,45 @@ function profilePage() {
       </div>
     </div>
   `;
+  $("notification-preferences").onclick = openNotificationPreferences;
+}
+function openNotificationPreferences() {
+  const preferences = {
+    new_requests: true,
+    request_updates: true,
+    assignment_changes: true,
+    ...(currentUser.notification_preferences || {}),
+  };
+  document.body.insertAdjacentHTML("beforeend", `<div class="preference-modal-backdrop" id="preference-modal" onclick="if(event.target===this)closeNotificationPreferences()"><section class="preference-modal" role="dialog" aria-modal="true" aria-labelledby="preference-modal-title"><div class="preference-modal-heading"><div><p class="eyebrow">Account settings</p><h2 id="preference-modal-title">Notification preferences</h2></div><button class="secretary-modal-close" type="button" aria-label="Close" onclick="closeNotificationPreferences()">&times;</button></div><p class="muted preference-intro">Choose which in-app maintenance alerts you receive. You can change these any time.</p><form id="notification-preferences-form"><label class="preference-option"><span><strong>New requests and triage</strong><small>Requests that need routing or maintenance secretary review.</small></span><input type="checkbox" name="new_requests" ${preferences.new_requests ? "checked" : ""}></label><label class="preference-option"><span><strong>Request progress and verification</strong><small>Progress updates, completion reviews, and request decisions.</small></span><input type="checkbox" name="request_updates" ${preferences.request_updates ? "checked" : ""}></label><label class="preference-option"><span><strong>Assignment changes</strong><small>Staff assignments, removals, and department secretary assignment decisions.</small></span><input type="checkbox" name="assignment_changes" ${preferences.assignment_changes ? "checked" : ""}></label><div class="preference-modal-actions"><button class="action" type="button" onclick="closeNotificationPreferences()">Cancel</button><button class="primary" type="submit">Save preferences</button></div></form></section></div>`);
+  $("notification-preferences-form").onsubmit = saveNotificationPreferences;
+  document.addEventListener("keydown", notificationPreferencesEscape);
+}
+async function saveNotificationPreferences(event) {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const preferences = {
+    new_requests: form.has("new_requests"),
+    request_updates: form.has("request_updates"),
+    assignment_changes: form.has("assignment_changes"),
+  };
+  try {
+    const result = await api("/users/me/notification-preferences", {
+      method: "PATCH",
+      body: preferences,
+    });
+    currentUser.notification_preferences = result.notification_preferences;
+    closeNotificationPreferences();
+    toast("Notification preferences saved");
+  } catch (err) {
+    toast(err.message);
+  }
+}
+function notificationPreferencesEscape(event) {
+  if (event.key === "Escape") closeNotificationPreferences();
+}
+function closeNotificationPreferences() {
+  $("preference-modal")?.remove();
+  document.removeEventListener("keydown", notificationPreferencesEscape);
 }
 async function usersPage() {
   const rows = await api("/users");
