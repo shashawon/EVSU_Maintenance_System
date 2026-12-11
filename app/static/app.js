@@ -770,12 +770,24 @@ function profilePage() {
       })
     : "Not available";
 
-  const profileDetails = Object.entries(profile)
+  const profileEntries = Object.entries(profile).filter(
+    ([key]) => key !== "id" && key !== "office_name",
+  );
+  const officeName = Object.entries(profile).find(([key]) => key === "office_name");
+  const profileDetails = [
+    ["Account Status", currentUser.is_verified ? "Verified" : "Not Verified"],
+    ["Role", roleLabels[currentUser.role] || currentUser.role],
+    ["Member Since", memberSince],
+    ...profileEntries,
+    ...(officeName ? [officeName] : []),
+  ]
     .map(
       ([key, value]) => `
       <div class="profile-detail-row">
         <span>${escapeHtml(key.replaceAll("_", " "))}</span>
-        <strong>${escapeHtml(value ?? "Not provided")}</strong>
+        ${key === "Account Status"
+          ? `<strong class="verified-status ${currentUser.is_verified ? "verified" : "unverified"}">${currentUser.is_verified ? "Verified &#10003;" : "Not Verified"}</strong>`
+          : `<strong>${escapeHtml(value ?? "Not provided")}</strong>`}
       </div>
     `,
     )
@@ -794,25 +806,6 @@ function profilePage() {
       </div>
 
       <div class="profile-information">
-
-        <div class="profile-info-card">
-          <div class="profile-info-row">
-            <strong>Account Status</strong>
-            <span class="verified-status ${currentUser.is_verified ? "verified" : "unverified"}">
-              ${currentUser.is_verified ? "Verified ✓" : "Not Verified"}
-            </span>
-          </div>
-
-          <div class="profile-info-row">
-            <strong>Role</strong>
-            <span>${escapeHtml(roleLabels[currentUser.role] || currentUser.role)}</span>
-          </div>
-
-          <div class="profile-info-row">
-            <strong>Member Since</strong>
-            <span>${memberSince}</span>
-          </div>
-        </div>
 
         <h3 class="profile-section-title">Profile Details</h3>
 
