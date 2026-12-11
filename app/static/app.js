@@ -1,6 +1,7 @@
 let token = localStorage.getItem("evsu_token");
 let currentUser = null;
 let currentRequests = [];
+let departmentSecretaryRows = [];
 const $ = (id) => document.getElementById(id);
 const roleLabels = {
   student: "Student",
@@ -1021,18 +1022,29 @@ async function toggleLocation(id, active) {
   }
 }
 async function departmentSecretariesPage() {
-  const rows = await api("/department-secretaries");
+  departmentSecretaryRows = await api("/department-secretaries");
   $("main-content").innerHTML =
-    `<div class="section-head"><h2>Department Secretaries</h2></div><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Department</th><th>Verified</th><th>Account</th><th>Assignment</th><th>Pending requests</th><th>Assigned date</th><th>Actions</th></tr></thead><tbody>${rows.map((secretary) => `<tr><td>${escapeHtml(secretary.name)}</td><td>${escapeHtml(secretary.email)}</td><td>${escapeHtml(secretary.department || "Not assigned")}</td><td>${secretary.is_verified ? "Verified" : "Unverified"}</td><td>${secretary.is_active ? "Active" : "Inactive"}</td><td>${escapeHtml(secretary.assignment_status)}</td><td>${secretary.pending_requests}</td><td>${secretary.assigned_at ? new Date(secretary.assigned_at).toLocaleDateString() : "—"}</td><td><button class="action" onclick="secretaryDetails(${secretary.profile_id})">Details</button> <button class="action" onclick="viewSecretaryRequests(${secretary.profile_id})">Requests</button> ${secretary.assignment_status === "pending" ? `<button class="primary" onclick="decideSecretary(${secretary.profile_id},true)">Approve</button> <button class="action" onclick="decideSecretary(${secretary.profile_id},false)">Reject</button>` : ""} <button class="action" onclick="changeSecretaryDepartment(${secretary.profile_id})">Change Department</button> <button class="action" onclick="toggleSecretary(${secretary.user_id},${!secretary.is_active})">${secretary.is_active ? "Deactivate" : "Activate"}</button></td></tr>`).join("")}</tbody></table></div>`;
+    `<div class="section-head"><h2>Department Secretaries</h2></div><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Department</th><th>Verified</th><th>Account</th><th>Assignment</th><th>Pending requests</th><th>Assigned date</th><th>Actions</th></tr></thead><tbody>${departmentSecretaryRows.map((secretary) => `<tr><td>${escapeHtml(secretary.name)}</td><td>${escapeHtml(secretary.email)}</td><td>${escapeHtml(secretary.department || "Not assigned")}</td><td>${secretary.is_verified ? "Verified" : "Unverified"}</td><td>${secretary.is_active ? "Active" : "Inactive"}</td><td>${escapeHtml(secretary.assignment_status)}</td><td>${secretary.pending_requests}</td><td>${secretary.assigned_at ? new Date(secretary.assigned_at).toLocaleDateString() : "?"}</td><td><button class="action" onclick="secretaryDetails(${secretary.profile_id})">View</button></td></tr>`).join("")}</tbody></table></div>`;
 }
 async function secretaryDetails(profileId) {
-  const rows = await api("/department-secretaries");
-  const secretary = rows.find((item) => item.profile_id === profileId);
+  const secretary = departmentSecretaryRows.find((item) => item.profile_id === profileId);
   if (!secretary) return;
-  $("main-content").innerHTML =
-    `<button class="action" onclick="departmentSecretariesPage()">← Back</button><div class="detail-card"><h2>${escapeHtml(secretary.name)}</h2><p><b>Email:</b> ${escapeHtml(secretary.email)}</p><p><b>Contact:</b> ${escapeHtml(secretary.contact || "Not provided")}</p><p><b>Department:</b> ${escapeHtml(secretary.department || "Not assigned")}</p><p><b>Email verification:</b> ${secretary.is_verified ? "Verified" : "Unverified"}</p><p><b>Account status:</b> ${secretary.is_active ? "Active" : "Inactive"}</p><p><b>Assignment:</b> ${escapeHtml(secretary.assignment_status)}</p><p><b>Assigned date:</b> ${secretary.assigned_at ? new Date(secretary.assigned_at).toLocaleString() : "Not assigned"}</p><p><b>Pending requests:</b> ${secretary.pending_requests}</p></div>`;
+  closeSecretaryDetails();
+  const pendingActions = secretary.assignment_status === "pending"
+    ? `<button class="primary" onclick="decideSecretary(${secretary.profile_id},true)">Approve assignment</button><button class="action" onclick="decideSecretary(${secretary.profile_id},false)">Reject</button>`
+    : "";
+  document.body.insertAdjacentHTML("beforeend", `<div class="secretary-modal-backdrop" id="secretary-modal" onclick="if(event.target===this)closeSecretaryDetails()"><section class="secretary-modal" role="dialog" aria-modal="true" aria-labelledby="secretary-modal-title"><div class="secretary-modal-heading"><div><p class="eyebrow">Department Secretary</p><h2 id="secretary-modal-title">${escapeHtml(secretary.name)}</h2></div><button class="secretary-modal-close" aria-label="Close" onclick="closeSecretaryDetails()">&times;</button></div><div class="secretary-modal-details"><p><b>Email</b><span>${escapeHtml(secretary.email)}</span></p><p><b>Contact</b><span>${escapeHtml(secretary.contact || "Not provided")}</span></p><p><b>Department</b><span>${escapeHtml(secretary.department || "Not assigned")}</span></p><p><b>Email verification</b><span>${secretary.is_verified ? "Verified" : "Unverified"}</span></p><p><b>Account status</b><span>${secretary.is_active ? "Active" : "Inactive"}</span></p><p><b>Assignment</b><span>${escapeHtml(secretary.assignment_status)}</span></p><p><b>Assigned date</b><span>${secretary.assigned_at ? new Date(secretary.assigned_at).toLocaleString() : "Not assigned"}</span></p><p><b>Pending requests</b><span>${secretary.pending_requests}</span></p></div><div class="secretary-modal-actions"><button class="action" onclick="viewSecretaryRequests(${secretary.profile_id})">Requests</button>${pendingActions}<button class="action" onclick="changeSecretaryDepartment(${secretary.profile_id})">Change department</button><button class="action" onclick="toggleSecretary(${secretary.user_id},${!secretary.is_active})">${secretary.is_active ? "Deactivate" : "Activate"}</button></div></section></div>`);
+  document.addEventListener("keydown", secretaryModalEscape);
+}
+function secretaryModalEscape(event) {
+  if (event.key === "Escape") closeSecretaryDetails();
+}
+function closeSecretaryDetails() {
+  $("secretary-modal")?.remove();
+  document.removeEventListener("keydown", secretaryModalEscape);
 }
 async function decideSecretary(profileId, approved) {
+  closeSecretaryDetails();
   const action = approved ? "approve" : "reject";
   if (!confirm(`${action} this department assignment?`)) return;
   const reason = approved ? "" : prompt("Reason for rejection:") || "";
@@ -1048,6 +1060,7 @@ async function decideSecretary(profileId, approved) {
   }
 }
 async function changeSecretaryDepartment(profileId) {
+  closeSecretaryDetails();
   const departments = await api("/departments");
   const value = prompt(
     `Enter department ID:\n${departments.map((item) => `${item.id}: ${item.name}`).join("\n")}`,
@@ -1066,6 +1079,7 @@ async function changeSecretaryDepartment(profileId) {
   }
 }
 async function toggleSecretary(userId, active) {
+  closeSecretaryDetails();
   if (!confirm(`${active ? "Activate" : "Deactivate"} this account?`)) return;
   try {
     await api(`/users/${userId}/active?active=${active}`, { method: "PATCH" });
@@ -1075,6 +1089,7 @@ async function toggleSecretary(userId, active) {
   }
 }
 async function viewSecretaryRequests(profileId) {
+  closeSecretaryDetails();
   const rows = await api("/requests");
   const assigned = rows.filter(
     (request) => request.assigned_department_secretary_id === profileId,
