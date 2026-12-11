@@ -250,6 +250,17 @@ function buildNavigation() {
     "Notifications",
   ];
   const nav = $("navigation");
+  if (!nav.dataset.scrollIndicatorBound) {
+    nav.addEventListener("scroll", () => {
+      nav.classList.add("is-scrolling");
+      clearTimeout(nav.scrollIndicatorTimeout);
+      nav.scrollIndicatorTimeout = setTimeout(
+        () => nav.classList.remove("is-scrolling"),
+        650,
+      );
+    }, { passive: true });
+    nav.dataset.scrollIndicatorBound = "true";
+  }
   nav.innerHTML = "";
   common.forEach((name) => {
     const b = document.createElement("button");

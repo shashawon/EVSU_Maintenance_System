@@ -250,11 +250,14 @@ textarea {
   background: var(--pink);
   border-radius: 16px;
   padding: 20px;
-  min-height: calc(100vh - 125px);
+  height: calc(100vh - 110px);
+  max-height: calc(100vh - 100px);
+  min-height: 0;
   display: flex;
   flex-direction: column;
   position: sticky;
   top: 90px;
+  overflow: hidden;
 }
 .profile-mini {
   text-align: center;
@@ -280,7 +283,34 @@ textarea {
 }
 .sidebar nav {
   display: grid;
+  align-content: start;
   gap: 7px;
+  min-height: 0;
+  flex: 1 1 auto;
+  margin-right: -12px;
+  padding-right: 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.sidebar nav::-webkit-scrollbar {
+  width: 2px;
+}
+.sidebar nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sidebar nav::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: transparent;
+}
+.sidebar nav.is-scrolling {
+  scrollbar-color: #c9aab2 transparent;
+}
+.sidebar nav.is-scrolling::-webkit-scrollbar-thumb {
+  background: #c9aab2;
+}
+.sidebar nav.is-scrolling::-webkit-scrollbar-thumb:hover {
+  background: var(--maroon);
 }
 .nav-btn {
   border: 0;
@@ -306,6 +336,19 @@ textarea {
   font-weight: 700;
   color: var(--maroon);
   cursor: pointer;
+  flex: 0 0 auto;
+  position: sticky;
+  bottom: 0;
+}
+.logout::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  height: 7px;
+  background: linear-gradient(to bottom, transparent, rgba(85, 43, 57, 0.22));
+  pointer-events: none;
 }
 .content {
   min-width: 0;
@@ -630,12 +673,14 @@ th {
     top: 68px;
     bottom: 0;
     width: min(280px, 84vw);
+    height: calc(100dvh - 68px);
+    max-height: calc(100dvh - 68px);
     min-height: 0;
     border-radius: 0 16px 16px 0;
     z-index: 30;
     transform: translateX(-105%);
     transition: transform 0.25s ease;
-    overflow-y: auto;
+    overflow: hidden;
   }
   .sidebar.open {
     transform: translateX(0);
@@ -673,9 +718,10 @@ th {
   }
   .sidebar nav {
     grid-template-columns: 1fr;
+    overflow-y: auto;
   }
   .logout {
-    margin-top: 10px;
+    margin-top: 12px;
   }
   .cards {
     grid-template-columns: repeat(2, 1fr);
