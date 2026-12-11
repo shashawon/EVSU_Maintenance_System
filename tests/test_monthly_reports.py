@@ -94,6 +94,34 @@ class MonthlyReportServiceTests(unittest.TestCase):
         self.assertEqual(report["entries"][0]["date"], "Dec 04, 2026")
         self.assertEqual(report["pages"], [report["entries"]])
 
+    def test_student_submitter_is_not_exposed_as_report_requestor(self):
+        student = self._user("student", "Jordan", "Student")
+        request = MaintenanceRequest(
+            request_code="REPORT-STUDENT",
+            submitted_by=student.id,
+            request_type="Plumbing",
+            location="Library",
+            description="Leaking sink",
+            status="resolved",
+        )
+        self.db.add(request)
+        self.db.flush()
+        self.db.add(
+            MaintenanceAssignment(
+                request_id=request.id,
+                staff_id=self.staff_profile.id,
+                assigned_by=self.maintenance_secretary.id,
+                completed_at=datetime(2026, 12, 5),
+            )
+        )
+        self.db.commit()
+
+        report = prepare_monthly_report(self.db, 12, 2026)
+        entry = next(item for item in report["entries"] if item["location"] == "Library")
+
+        self.assertEqual(entry["requestor_signature"], "")
+        self.assertNotIn("Jordan", str(entry))
+
     def test_paginates_prepared_entries_and_validates_month(self):
         for sequence in range(1, 15):
             self._add_resolved_request(sequence)

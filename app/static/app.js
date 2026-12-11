@@ -2,6 +2,10 @@ let token = localStorage.getItem("evsu_token");
 let currentUser = null;
 let currentRequests = [];
 let departmentSecretaryRows = [];
+let notificationRows = [];
+let notificationFilter = "all";
+let undoBannerTimeout = null;
+let previousErrorFocus = null;
 const $ = (id) => document.getElementById(id);
 const formatStatus = (status = "") =>
   String(status).replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -26,9 +30,71 @@ async function api(path, options = {}) {
   const data = await response
     .json()
     .catch(() => ({ detail: "Unexpected server response" }));
-  if (!response.ok) throw new Error(data.detail || "Request failed");
+  if (!response.ok) throw new Error(readableError(data.detail));
   return data;
 }
+function readableError(detail) {
+  if (Array.isArray(detail)) {
+    return detail.map((item) => {
+      const field = Array.isArray(item.loc) ? item.loc.slice(1).join(" → ") : "";
+      return `${field ? `${field}: ` : ""}${item.msg || "Invalid value"}`;
+    }).join("\n");
+  }
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (detail && typeof detail === "object") {
+    return detail.message || detail.msg || "The request could not be completed.";
+  }
+  return "The request could not be completed.";
+}
+function showError(title, message) {
+  const modal = $("error-modal");
+  if (modal.classList.contains("hidden")) previousErrorFocus = document.activeElement;
+  $("error-title").textContent = title || "Something went wrong";
+  $("error-message").textContent = message || "Please try again.";
+  modal.classList.remove("hidden");
+  $("error-ok").focus();
+}
+function closeError() {
+  const modal = $("error-modal");
+  if (modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+  if (previousErrorFocus?.isConnected && previousErrorFocus.focus) {
+    previousErrorFocus.focus();
+  }
+}
+function trapErrorModalFocus(event) {
+  const modal = $("error-modal");
+  if (modal.classList.contains("hidden")) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeError();
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const controls = [...modal.querySelectorAll("button:not([disabled])")];
+  const first = controls[0];
+  const last = controls[controls.length - 1];
+  if (!modal.contains(document.activeElement)) {
+    event.preventDefault();
+    first.focus();
+  } else if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+document.addEventListener("keydown", trapErrorModalFocus);
+$("error-close").addEventListener("click", closeError);
+$("error-ok").addEventListener("click", closeError);
+$("error-modal").addEventListener("click", (event) => {
+  if (event.target === $("error-modal")) closeError();
+});
+window.addEventListener("unhandledrejection", (event) => {
+  showError("Something went wrong", event.reason?.message || String(event.reason || "Please try again."));
+  event.preventDefault();
+});
 function toast(message) {
   $("toast").textContent = message;
   $("toast").style.display = "block";
@@ -60,7 +126,7 @@ $("register-form").addEventListener("submit", async (e) => {
     activateTab("verify");
     $("verify-form").elements.email.value = data.email;
   } catch (err) {
-    showMessage(err.message);
+    showError("Registration failed", err.message);
   }
 });
 $("verify-form").addEventListener("submit", async (e) => {
@@ -71,7 +137,7 @@ $("verify-form").addEventListener("submit", async (e) => {
     showMessage(r.message);
     activateTab("login");
   } catch (err) {
-    showMessage(err.message);
+    showError("Email verification failed", err.message);
   }
 });
 $("login-form").addEventListener("submit", async (e) => {
@@ -87,13 +153,15 @@ $("login-form").addEventListener("submit", async (e) => {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,
     });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.detail);
+    const data = await r
+      .json()
+      .catch(() => ({ detail: "Unexpected server response" }));
+    if (!r.ok) throw new Error(readableError(data.detail));
     token = data.access_token;
     localStorage.setItem("evsu_token", token);
     await loadApp();
   } catch (err) {
-    showMessage(err.message);
+    showError("Sign in failed", err.message);
   }
 });
 $("forgot-button").addEventListener("click", async () => {
@@ -111,7 +179,7 @@ $("forgot-button").addEventListener("click", async () => {
       r.message + " Use the reset endpoint in /docs to complete the reset.",
     );
   } catch (err) {
-    showMessage(err.message);
+    showError("Password reset request failed", err.message);
   }
 });
 $("logout-button").addEventListener("click", () => {
@@ -151,6 +219,10 @@ async function loadApp() {
     $("role-pill").textContent = roleLabels[currentUser.role];
     $("user-area").textContent = currentUser.name;
     buildNavigation();
+    await updateUnreadCount();
+    if (!window.notificationPolling) {
+      window.notificationPolling = window.setInterval(updateUnreadCount, 30000);
+    }
     if (
       currentUser.role === "department_secretary" &&
       currentUser.profile?.assignment_status !== "approved"
@@ -166,6 +238,7 @@ async function loadApp() {
     $("app-view").classList.add("hidden");
     $("sidebar-toggle").classList.add("hidden");
     setSidebarOpen(false);
+    showError("Unable to load your account", e.message);
   }
 }
 function buildNavigation() {
@@ -191,13 +264,19 @@ function buildNavigation() {
   common.forEach((name) => {
     const b = document.createElement("button");
     b.className = "nav-btn";
-    b.textContent = name;
+    b.dataset.page = name;
+    if (name === "Notifications") {
+      b.innerHTML = 'Notifications <span id="notification-badge" class="notification-badge hidden" aria-label="Unread notifications">0</span>';
+    } else {
+      b.textContent = name;
+    }
     b.onclick = () => showPage(name);
     nav.appendChild(b);
   });
   if (currentUser.role === "department_secretary") {
     const b = document.createElement("button");
     b.className = "nav-btn";
+    b.dataset.page = "Department Assignment";
     b.textContent = "Department Assignment";
     b.onclick = () => showPage("Department Assignment");
     nav.appendChild(b);
@@ -213,6 +292,7 @@ function buildNavigation() {
     ].forEach((name) => {
       const b = document.createElement("button");
       b.className = "nav-btn";
+      b.dataset.page = name;
       b.textContent = name;
       b.onclick = () => showPage(name);
       nav.appendChild(b);
@@ -220,6 +300,7 @@ function buildNavigation() {
   }
   const profileButton = document.createElement("button");
   profileButton.className = "nav-btn";
+  profileButton.dataset.page = "Profile";
   profileButton.textContent = "Profile";
   profileButton.onclick = () => showPage("Profile");
   nav.appendChild(profileButton);
@@ -227,7 +308,7 @@ function buildNavigation() {
 function setActiveNav(name) {
   document
     .querySelectorAll(".nav-btn")
-    .forEach((b) => b.classList.toggle("active", b.textContent === name));
+    .forEach((b) => b.classList.toggle("active", b.dataset.page === name));
 }
 async function showPage(name) {
   setActiveNav(name);
@@ -260,6 +341,7 @@ async function showPage(name) {
   }
   if (name === "Notifications") {
     await notificationsPage();
+    await updateUnreadCount();
     return;
   }
   if (name === "Profile") {
@@ -338,10 +420,12 @@ async function dashboard() {
 }
 async function requestsPage(historyOnly = false) {
   currentRequests = await api("/requests");
-  if (historyOnly)
-    currentRequests = currentRequests.filter((r) =>
-      ["resolved", "rejected", "cancelled"].includes(r.status),
-    );
+  const closedStatuses = ["resolved", "rejected", "cancelled"];
+  currentRequests = currentRequests.filter((request) =>
+    historyOnly
+      ? closedStatuses.includes(request.status)
+      : !closedStatuses.includes(request.status),
+  );
   $("main-content").innerHTML =
     `<div class="section-head"><h2>${historyOnly ? "Completed Maintenance History" : "Maintenance Requests"}</h2>${["student", "department_secretary"].includes(currentUser.role) ? '<button class="primary" id="new-request">+ Submit Request</button>' : ""}</div><div id="request-table"></div>`;
   if ($("new-request")) $("new-request").onclick = requestForm;
@@ -356,7 +440,8 @@ function renderRequestTable(rows) {
   $("request-table").innerHTML =
     `<div class="table-wrap"><table><thead><tr><th>Request ID</th><th>Description</th><th>Location</th><th>Submitted by</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows
       .map((r) => {
-        const ownRequest = r.submitted_by === currentUser.id;
+        const ownRequest =
+          r.is_own_request === true || r.submitted_by === currentUser.id;
         const assignedToDepartment =
           currentUser.role === "department_secretary" &&
           r.responsible_department_id === currentUser.profile?.department_id &&
@@ -383,6 +468,7 @@ function requestForm() {
   <label>Request type<select name="request_type" required><option value="">Select type</option><option>Electrical</option><option>Plumbing</option><option>Repair and Maintenance</option><option>Cleaning</option><option>Other</option></select></label>
   <label>Campus location<select name="location_id" id="request-location" required><option value="">Select a location</option>${locations.map((item) => `<option value="${item.id}">${escapeHtml(item.building_name ? `${item.building_name} - ${item.name}` : item.name)}</option>`).join("")}<option value="other">Other / unlisted</option></select></label>
   <label class="wide hidden" id="other-location-label">Describe the location<input name="custom_location_description" id="custom-location" maxlength="500" required></label>
+  ${currentUser.role === "student" ? '<p class="privacy-reminder wide">Privacy reminder: please do not include your name, student number, or other identifying details in the description or attached photos.</p>' : ""}
   <label class="wide">Description<textarea name="description" rows="4" required></textarea></label>
   <label class="wide">Additional details<textarea name="additional_details" rows="2"></textarea></label>
   <label class="wide">Attach photo (Required)<input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" required></label>
@@ -404,11 +490,11 @@ function requestForm() {
           toast("Request submitted");
           await dashboard();
         } catch (err) {
-          toast(err.message);
+          showError("Request submission failed", err.message);
         }
       };
     })
-    .catch((err) => toast(err.message));
+    .catch((err) => showError("Unable to load request form", err.message));
 }
 async function confirmStudentDepartment() {
   try {
@@ -429,16 +515,17 @@ async function confirmStudentDepartment() {
         toast("Academic department confirmed");
         requestForm();
       } catch (err) {
-        toast(err.message);
+        showError("Unable to confirm department", err.message);
       }
     };
   } catch (err) {
-    toast(err.message);
+    showError("Unable to load departments", err.message);
   }
 }
 async function viewRequest(id) {
   const r = await api(`/requests/${id}`);
-  const ownRequest = r.submitted_by === currentUser.id;
+  const ownRequest =
+    r.is_own_request === true || r.submitted_by === currentUser.id;
   const assignedToDepartment =
     currentUser.role === "department_secretary" &&
     r.responsible_department_id === currentUser.profile?.department_id &&
@@ -489,7 +576,7 @@ async function viewRequest(id) {
           `<div class="section-head"><h3>Route Request</h3></div><form id="triage-form" class="inline-form"><label class="wide">Responsible department<select name="department_id" required><option value="">Select department</option>${departments.map((department) => `<option value="${department.id}">${escapeHtml(department.name)}</option>`).join("")}</select></label><label class="wide">Routing remarks<textarea name="remarks"></textarea></label><button class="primary">Forward to Department Secretary</button></form>`,
         );
       } catch (err) {
-        toast(err.message);
+        showError("Unable to load departments", err.message);
       }
     }
     if (r.status === "forwarded")
@@ -523,7 +610,7 @@ async function viewRequest(id) {
           `<div class="section-head"><h3>Assign Staff</h3></div><form id="assign-staff-form" class="inline-form">${staffOptions || '<p class="wide">No eligible unassigned maintenance staff are available.</p>'}<button class="primary" type="submit"${availableStaff.length ? "" : " disabled"}>Assign selected staff</button></form>`,
         );
       } catch (err) {
-        toast(err.message);
+        showError("Unable to load maintenance staff", err.message);
       }
     }
     if (r.status === "awaiting_verification")
@@ -557,8 +644,23 @@ async function viewRequest(id) {
       );
   }
   const actions = sections.join("");
+  const attachments = r.attachments || [];
+  const attachmentMarkup = attachments.length
+    ? attachments.map((attachment) =>
+        `<article class="attachment-item"><a href="${escapeHtml(attachment.url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(attachment.url)}" alt="${escapeHtml(attachment.name)}" loading="lazy"></a><div class="attachment-meta"><b>${escapeHtml(attachment.name)}</b><span>${attachment.type === "progress" ? "Progress photo" : "Request photo"}</span><small>${attachment.uploaded_at ? new Date(attachment.uploaded_at).toLocaleString() : ""}</small></div></article>`,
+      ).join("")
+    : '<p class="muted">No photos attached yet.</p>';
+  const history = [...(r.history || [])].reverse();
+  const timelineMarkup = history.length
+    ? history.map((entry, index) => {
+        const routing = entry.previous_department || entry.new_department
+          ? `<p class="timeline-routing">Routing: ${escapeHtml(entry.previous_department || "Unassigned")} → ${escapeHtml(entry.new_department || "Unassigned")}${entry.previous_secretary || entry.new_secretary ? ` · Secretary: ${escapeHtml(entry.previous_secretary || "Unassigned")} → ${escapeHtml(entry.new_secretary || "Unassigned")}` : ""}</p>`
+          : "";
+        return `<li class="timeline-item ${index === history.length - 1 ? "active" : "completed"}"><span class="timeline-node" aria-hidden="true"></span><div class="timeline-content"><div class="timeline-heading"><span class="status ${escapeHtml(entry.new_status)}">${formatStatus(entry.new_status)}</span><time>${entry.changed_at ? new Date(entry.changed_at).toLocaleString() : ""}</time></div>${entry.actor ? `<p class="timeline-actor">by ${escapeHtml(entry.actor)}</p>` : ""}${entry.remarks ? `<p class="timeline-remarks">${escapeHtml(entry.remarks)}</p>` : ""}${routing}</div></li>`;
+      }).join("")
+    : '<li class="timeline-empty muted">No status updates recorded.</li>';
   $("main-content").innerHTML =
-    `<button class="action" onclick="showPage('Requests')">← Back to Requests</button><div class="detail-card"><h2>${r.request_code} <span class="status ${r.status}">${formatStatus(r.status)}</span></h2><p><b>Submitted by:</b> ${escapeHtml(r.submitter)}</p><p><b>Type:</b> ${escapeHtml(r.request_type)} &nbsp; <b>Location:</b> ${escapeHtml(r.location)}</p>${r.custom_location_description ? `<p><b>Location details:</b> ${escapeHtml(r.custom_location_description)}</p>` : ""}<p><b>Responsible department:</b> ${escapeHtml(r.responsible_department || "Not assigned")}</p><p><b>Department Secretary:</b> ${escapeHtml(r.assigned_department_secretary || "Not assigned")}</p><p><b>Description:</b> ${escapeHtml(r.description)}</p><p><b>Additional details:</b> ${escapeHtml(r.additional_details || "None")}</p><p><b>Budget available:</b> ${r.budget_available == null ? "Not specified" : r.budget_available ? "Yes" : "No"} &nbsp; <b>Materials available:</b> ${r.materials_available == null ? "Not specified" : r.materials_available ? "Yes" : "No"}</p><p><b>Department remarks:</b> ${escapeHtml(r.department_remarks || "None")}</p><p><b>Assigned staff:</b> ${assignedStaffMarkup}</p><p><b>Rejection reason:</b> ${escapeHtml(r.rejection_reason || "None")}</p><p><b>Attachments:</b> ${r.attachments.map((a) => `<a href="${a.url}" target="_blank">${escapeHtml(a.name)}</a> (${a.type || "request"})`).join(" · ") || "None"}</p><form id="progress-upload" class="toolbar"><input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" required><button class="action">Upload progress photo</button></form></div><div class="detail-card"><h3>Progress Timeline</h3>${r.history.map((h) => `<p>● <b>${formatStatus(h.new_status)}</b> <span class="muted">${h.actor ? `by ${escapeHtml(h.actor)} · ` : ""}${h.changed_at ? new Date(h.changed_at).toLocaleString() : ""}</span><br><small>${escapeHtml(h.remarks || "")}</small>${h.previous_department || h.new_department ? `<br><small>Routing: ${escapeHtml(h.previous_department || "Unassigned")} → ${escapeHtml(h.new_department || "Unassigned")}${h.previous_secretary || h.new_secretary ? ` · Secretary: ${escapeHtml(h.previous_secretary || "Unassigned")} → ${escapeHtml(h.new_secretary || "Unassigned")}` : ""}</small>` : ""}</p>`).join("")}</div>${actions ? `<div class="detail-card">${actions}</div>` : ""}`;
+    `<button class="action" onclick="showPage('Requests')">← Back to Requests</button><div class="detail-card request-detail-grid"><section class="request-info-panel"><h2>${escapeHtml(r.request_code)} <span class="status ${escapeHtml(r.status)}">${formatStatus(r.status)}</span></h2><p><b>Submitted by:</b> <span>${escapeHtml(r.submitter || "Anonymous Student")}</span></p>${r.academic_department ? `<p><b>Academic department:</b> ${escapeHtml(r.academic_department)}</p>` : ""}<p><b>Type:</b> ${escapeHtml(r.request_type)} &nbsp; <b>Location:</b> ${escapeHtml(r.location)}</p>${r.custom_location_description ? `<p><b>Location details:</b> ${escapeHtml(r.custom_location_description)}</p>` : ""}<p><b>Responsible department:</b> ${escapeHtml(r.responsible_department || "Not assigned")}</p><p><b>Department Secretary:</b> ${escapeHtml(r.assigned_department_secretary || "Not assigned")}</p><p><b>Description:</b> ${escapeHtml(r.description)}</p><p><b>Additional details:</b> ${escapeHtml(r.additional_details || "None")}</p><p><b>Budget available:</b> ${r.budget_available == null ? "Not specified" : r.budget_available ? "Yes" : "No"} &nbsp; <b>Materials available:</b> ${r.materials_available == null ? "Not specified" : r.materials_available ? "Yes" : "No"}</p><p><b>Department remarks:</b> ${escapeHtml(r.department_remarks || "None")}</p><p><b>Assigned staff:</b> ${assignedStaffMarkup}</p><p><b>Rejection reason:</b> ${escapeHtml(r.rejection_reason || "None")}</p><form id="progress-upload" class="toolbar"><input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" required><button class="action">Upload progress photo</button></form></section><aside class="attachment-panel"><h3>Photos &amp; Attachments</h3><div class="attachment-gallery">${attachmentMarkup}</div></aside></div><div class="detail-card"><h3>Progress Timeline</h3><ol class="progress-timeline">${timelineMarkup}</ol></div>${actions ? `<div class="detail-card">${actions}</div>` : ""}`;
   if ($("triage-form"))
     $("triage-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -574,7 +676,7 @@ async function viewRequest(id) {
         toast("Request forwarded to department");
         viewRequest(r.id);
       } catch (err) {
-        toast(err.message);
+        showError("Unable to forward request", err.message);
       }
     };
   if ($("assign-staff-form"))
@@ -599,7 +701,7 @@ async function viewRequest(id) {
       toast("Photo uploaded");
       viewRequest(r.id);
     } catch (err) {
-      toast(err.message);
+      showError("Unable to upload photo", err.message);
     }
   };
   if ($("dept-form"))
@@ -625,7 +727,7 @@ async function viewRequest(id) {
         toast("Request forwarded");
         viewRequest(r.id);
       } catch (err) {
-        toast(err.message);
+        showError("Unable to submit department review", err.message);
       }
     };
 }
@@ -643,7 +745,7 @@ async function decision(id, decision) {
     toast("Decision saved");
     viewRequest(id);
   } catch (e) {
-    toast(e.message);
+    showError("Unable to save decision", e.message);
   }
 }
 async function cancelRequest(id) {
@@ -653,7 +755,7 @@ async function cancelRequest(id) {
     toast("Request cancelled");
     await showPage("Requests");
   } catch (e) {
-    toast(e.message);
+    showError("Unable to cancel request", e.message);
   }
 }
 async function assignStaff(requestId, staffProfileIds) {
@@ -670,7 +772,8 @@ async function assignStaff(requestId, staffProfileIds) {
       `${assignedCount} staff member${assignedCount === 1 ? "" : "s"} assigned`,
     );
   } catch (e) {
-    toast(
+    showError(
+      "Unable to assign staff",
       assignedCount
         ? `${assignedCount} staff member${assignedCount === 1 ? "" : "s"} assigned; ${e.message}`
         : e.message || "Failed to assign staff",
@@ -679,7 +782,7 @@ async function assignStaff(requestId, staffProfileIds) {
   try {
     await viewRequest(requestId);
   } catch (e) {
-    toast(e.message);
+    showError("Unable to refresh request", e.message);
   }
 }
 async function unassignStaff(requestId, staffProfileId, staffName) {
@@ -691,7 +794,7 @@ async function unassignStaff(requestId, staffProfileId, staffName) {
     toast("Staff member removed");
     await viewRequest(requestId);
   } catch (e) {
-    toast(e.message);
+    showError("Unable to remove staff member", e.message);
   }
 }
 async function staffStatus(id, status) {
@@ -704,7 +807,7 @@ async function staffStatus(id, status) {
     toast("Work updated");
     viewRequest(id);
   } catch (e) {
-    toast(e.message);
+    showError("Unable to update work status", e.message);
   }
 }
 async function verifyDone(id, approved) {
@@ -719,58 +822,134 @@ async function verifyDone(id, approved) {
     toast("Verification saved");
     viewRequest(id);
   } catch (e) {
-    toast(e.message);
+    showError("Unable to save verification", e.message);
   }
 }
-// async function notificationsPage() {
-//   const rows = await api("/notifications");
-//   $("main-content").innerHTML =
-//     `<div class="section-head"><h2>Notifications</h2><button class="action" id="read-all">Mark all as read</button></div>${rows.length ? rows.map((n) => `<div class="detail-card"><b>${escapeHtml(n.title)}</b><p>${escapeHtml(n.message)}</p><small class="muted">${n.created_at ? new Date(n.created_at).toLocaleString() : ""}</small>${!n.is_read ? ` <button class="action" onclick="markRead(${n.id})">Mark read</button>` : ""}</div>`).join("") : '<div class="empty card">You are all caught up.</div>'}`;
-//   $("read-all").onclick = async () => {
-//     await api("/notifications/read-all", { method: "POST" });
-//     notificationsPage();
-//   };
-// }
-
-// async function markRead(id) {
-//   await api(`/notifications/${id}/read`, { method: "POST" });
-//   notificationsPage();
-// }
-
 async function notificationsPage() {
-  const rows = await api("/notifications");
+  notificationRows = await api("/notifications");
+  notificationFilter = "all";
+  renderNotifications();
+}
+
+function renderNotifications() {
+  const rows = notificationFilter === "unread"
+    ? notificationRows.filter((notification) => !notification.is_read)
+    : notificationRows;
+  const readCount = notificationRows.filter((notification) => notification.is_read).length;
   $("main-content").innerHTML =
-    `<div class="section-head"><h2>Notifications</h2><button class="action" id="read-all">Mark all as read</button></div>${
+    `<div class="section-head"><h2>Notifications</h2><div class="notification-actions"><div class="notification-filters" role="group" aria-label="Filter notifications"><button type="button" class="action ${notificationFilter === "all" ? "selected" : ""}" data-notification-filter="all">All</button><button type="button" class="action ${notificationFilter === "unread" ? "selected" : ""}" data-notification-filter="unread">Unread</button></div><button type="button" class="action" id="clear-read"${readCount ? "" : " disabled"}>Clear read</button><button type="button" class="action" id="read-all"${notificationRows.some((item) => !item.is_read) ? "" : " disabled"}>Mark all as read</button></div></div>${
       rows.length
         ? rows
             .map(
-              (n) =>
-                `<div class="detail-card ${!n.is_read ? "unread" : "read"}"><div class="notif-title">${escapeHtml(n.title)}</div><p>${escapeHtml(n.message)}</p><small class="muted">${n.created_at ? new Date(n.created_at).toLocaleString() : ""}</small>${!n.is_read ? ` <button class="action" onclick="markRead(${n.id}, this)">Mark read</button>` : ""}</div>`,
+              (notification) =>
+                `<article class="detail-card notification-card ${notification.is_read ? "read" : "unread"}" data-notification-id="${notification.id}" tabindex="0" role="button" aria-label="${escapeHtml(notification.title)}${notification.request_id ? ", open related request" : ""}"><div class="notif-title">${escapeHtml(notification.title)}</div><p>${escapeHtml(notification.message)}</p><small class="muted">${notification.created_at ? new Date(notification.created_at).toLocaleString() : ""}</small></article>`,
             )
             .join("")
-        : '<div class="empty card">You are all caught up.</div>'
+        : `<div class="empty card">${notificationFilter === "unread" ? "No unread notifications." : "You are all caught up."}</div>`
     }`;
+  document.querySelectorAll("[data-notification-filter]").forEach((button) => {
+    button.addEventListener("click", () => {
+      notificationFilter = button.dataset.notificationFilter;
+      renderNotifications();
+    });
+  });
+  document.querySelectorAll(".notification-card").forEach((card) => {
+    const activate = () => openNotification(Number(card.dataset.notificationId));
+    card.addEventListener("click", activate);
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        activate();
+      }
+    });
+  });
+  $("clear-read").addEventListener("click", clearReadNotifications);
+  $("read-all").addEventListener("click", markAllNotificationsRead);
+}
 
-  $("read-all").onclick = async () => {
+async function openNotification(id) {
+  const notification = notificationRows.find((item) => item.id === id);
+  if (!notification) return;
+  try {
+    if (!notification.is_read) {
+      await api(`/notifications/${id}/read`, { method: "POST" });
+      notification.is_read = true;
+      await updateUnreadCount();
+    }
+    if (notification.request_id) {
+      await showPage("Requests");
+      await viewRequest(notification.request_id);
+    } else {
+      renderNotifications();
+    }
+  } catch (error) {
+    showError("Unable to open notification", error.message);
+  }
+}
+
+async function markAllNotificationsRead() {
+  try {
     await api("/notifications/read-all", { method: "POST" });
-    document
-      .querySelectorAll("#main-content .detail-card.unread")
-      .forEach((card) => {
-        card.classList.remove("unread");
-        card.classList.add("read");
-        const btn = card.querySelector("button.action");
-        if (btn) btn.remove();
-      });
-  };
+    notificationRows = notificationRows.map((item) => ({ ...item, is_read: true }));
+    renderNotifications();
+    await updateUnreadCount();
+  } catch (error) {
+    showError("Unable to update notifications", error.message);
+  }
 }
 
-async function markRead(id, btnElement) {
-  await api(`/notifications/${id}/read`, { method: "POST" });
-  const card = btnElement.closest(".detail-card");
-  card.classList.remove("unread");
-  card.classList.add("read");
-  btnElement.remove();
+async function clearReadNotifications() {
+  const localRead = notificationRows.filter((item) => item.is_read);
+  if (!localRead.length) return;
+  const previousRows = notificationRows.slice();
+  notificationRows = notificationRows.filter((item) => !item.is_read);
+  renderNotifications();
+  try {
+    const result = await api("/notifications/read", { method: "DELETE" });
+    notificationRows = await api("/notifications");
+    renderNotifications();
+    $("undo-message").textContent = `Cleared ${result.cleared_count} read notifications.`;
+    $("undo-banner").classList.remove("hidden");
+    window.clearTimeout(undoBannerTimeout);
+    undoBannerTimeout = window.setTimeout(
+      () => $("undo-banner").classList.add("hidden"),
+      5000,
+    );
+    await updateUnreadCount();
+  } catch (error) {
+    notificationRows = previousRows;
+    renderNotifications();
+    showError("Unable to clear notifications", error.message);
+  }
 }
+
+async function undoClearNotifications() {
+  try {
+    await api("/notifications/restore", { method: "POST" });
+    window.clearTimeout(undoBannerTimeout);
+    $("undo-banner").classList.add("hidden");
+    notificationRows = await api("/notifications");
+    renderNotifications();
+    await updateUnreadCount();
+  } catch (error) {
+    showError("Unable to restore notifications", error.message);
+  }
+}
+
+async function updateUnreadCount() {
+  if (!token || !$("notification-badge")) return;
+  try {
+    const result = await api("/notifications/unread-count");
+    const badge = $("notification-badge");
+    const count = Number(result.unread_count) || 0;
+    badge.textContent = String(count);
+    badge.classList.toggle("hidden", count === 0);
+    badge.setAttribute("aria-label", `${count} unread notifications`);
+  } catch (error) {
+    showError("Unable to refresh notifications", error.message);
+  }
+}
+$("undo-clear").addEventListener("click", undoClearNotifications);
 
 function profilePage() {
   const profile = currentUser.profile || {};
@@ -843,8 +1022,20 @@ function profilePage() {
 }
 async function usersPage() {
   const rows = await api("/users");
+  const groupedRoles = [
+    "maintenance_secretary",
+    "department_secretary",
+    "maintenance_staff",
+  ];
+  const userGroups = groupedRoles
+    .map((role) => {
+      const users = rows.filter((user) => user.role === role);
+      if (!users.length) return "";
+      return `<section class="user-role-group"><h3>${escapeHtml(roleLabels[role])}</h3><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Verified</th><th>Active</th></tr></thead><tbody>${users.map((user, index) => `<tr><td>${index + 1}. ${escapeHtml(user.name)}</td><td>${escapeHtml(user.email)}</td><td>${user.is_verified ? "Verified" : "Unverified"}</td><td>${user.is_active ? "Active" : "Inactive"}</td></tr>`).join("")}</tbody></table></div></section>`;
+    })
+    .join("");
   $("main-content").innerHTML =
-    `<div class="section-head"><h2>Account Management</h2></div><form id="user-form" class="inline-form"><label>First name<input name="first_name" required></label><label>Last name<input name="last_name" required></label><label>Email<input name="email" type="email" required></label><label>Temporary password<input name="password" type="password" minlength="8" required></label><label>Role<select name="role"><option value="department_secretary">Department Secretary</option><option value="maintenance_staff">Maintenance Staff</option></select></label><label>Specialization (staff only)<input name="department_name" placeholder="e.g. Electrical"></label><label>Contact number<input name="contact_number"></label><button class="primary">Create Account</button></form><div class="section-head"><h2>Users</h2></div><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Verified</th><th>Active</th></tr></thead><tbody>${rows.map((u) => `<tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td>${u.role}</td><td>${u.is_verified}</td><td>${u.is_active}</td></tr>`).join("")}</tbody></table></div>`;
+    `<div class="section-head"><h2>Account Management</h2></div><form id="user-form" class="inline-form"><label>First name<input name="first_name" required></label><label>Last name<input name="last_name" required></label><label>Email<input name="email" type="email" required></label><label>Temporary password<input name="password" type="password" minlength="8" required></label><label>Role<select name="role"><option value="department_secretary">Department Secretary</option><option value="maintenance_staff">Maintenance Staff</option></select></label><label>Specialization (staff only)<input name="department_name" placeholder="e.g. Electrical"></label><label>Contact number<input name="contact_number"></label><button class="primary">Create Account</button></form><div class="section-head"><h2>Users</h2></div>${userGroups || '<div class="empty card">No managed accounts found.</div>'}`;
   const departmentField =
     $("user-form").elements.department_name.closest("label");
   const updateDepartmentField = () => {
@@ -871,7 +1062,7 @@ async function usersPage() {
       toast("Account created");
       usersPage();
     } catch (err) {
-      toast(err.message);
+      showError("Unable to create account", err.message);
     }
   };
 }
@@ -903,7 +1094,7 @@ async function departmentAssignmentPage() {
       toast("Assignment submitted for approval");
       await departmentAssignmentPage();
     } catch (err) {
-      toast(err.message);
+      showError("Unable to submit department assignment", err.message);
     }
   };
 }
@@ -919,7 +1110,7 @@ async function departmentsPage() {
       toast("Department created");
       departmentsPage();
     } catch (err) {
-      toast(err.message);
+      showError("Unable to create department", err.message);
     }
     async function editDepartment(id) {
       const departments = await api("/departments?include_inactive=true");
@@ -939,7 +1130,7 @@ async function departmentsPage() {
         });
         departmentsPage();
       } catch (err) {
-        toast(err.message);
+        showError("Unable to update department", err.message);
       }
     }
   };
@@ -954,7 +1145,7 @@ async function toggleDepartment(id, active) {
     });
     departmentsPage();
   } catch (err) {
-    toast(err.message);
+    showError("Unable to update department", err.message);
   }
 }
 async function locationsPage() {
@@ -975,7 +1166,7 @@ async function locationsPage() {
       toast("Location created");
       locationsPage();
     } catch (err) {
-      toast(err.message);
+      showError("Unable to create location", err.message);
     }
     async function editLocation(id) {
       const [locations, departments] = await Promise.all([
@@ -1010,7 +1201,7 @@ async function locationsPage() {
         });
         locationsPage();
       } catch (err) {
-        toast(err.message);
+        showError("Unable to update location", err.message);
       }
     }
   };
@@ -1024,7 +1215,7 @@ async function toggleLocation(id, active) {
     });
     locationsPage();
   } catch (err) {
-    toast(err.message);
+    showError("Unable to update location", err.message);
   }
 }
 async function departmentSecretariesPage() {
@@ -1062,7 +1253,7 @@ async function decideSecretary(profileId, approved) {
     toast(`Assignment ${approved ? "approved" : "rejected"}`);
     departmentSecretariesPage();
   } catch (err) {
-    toast(err.message);
+    showError("Unable to update secretary assignment", err.message);
   }
 }
 async function changeSecretaryDepartment(profileId) {
@@ -1081,7 +1272,7 @@ async function changeSecretaryDepartment(profileId) {
     });
     departmentSecretariesPage();
   } catch (err) {
-    toast(err.message);
+    showError("Unable to change secretary department", err.message);
   }
 }
 async function toggleSecretary(userId, active) {
@@ -1091,7 +1282,7 @@ async function toggleSecretary(userId, active) {
     await api(`/users/${userId}/active?active=${active}`, { method: "PATCH" });
     departmentSecretariesPage();
   } catch (err) {
-    toast(err.message);
+    showError("Unable to update account status", err.message);
   }
 }
 async function viewSecretaryRequests(profileId) {
@@ -1139,8 +1330,10 @@ async function downloadReport(type) {
       `/reports/monthly.${type}?month=${month}&year=${year}`,
       { headers: { Authorization: `Bearer ${token}` } },
     );
-    if (!response.ok)
-      throw new Error((await response.json()).detail || "Download failed");
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(readableError(data.detail));
+    }
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1149,7 +1342,7 @@ async function downloadReport(type) {
     a.click();
     URL.revokeObjectURL(url);
   } catch (e) {
-    toast(e.message);
+    showError("Unable to download report", readableError(e.message));
   }
 }
 function escapeHtml(value) {

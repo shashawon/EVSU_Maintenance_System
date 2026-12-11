@@ -49,6 +49,7 @@ from app.routes.departments import (
     decide_secretary_assignment,
     submit_secretary_assignment,
 )
+from app.routes.users import list_users
 
 
 class DepartmentRoutingTests(unittest.TestCase):
@@ -184,6 +185,35 @@ class DepartmentRoutingTests(unittest.TestCase):
         history = request_dict(request)["history"]
 
         self.assertEqual([entry["new_status"] for entry in history[:2]], ["second", "first"])
+
+    def test_student_identity_is_visible_only_to_the_request_owner(self):
+        self.student.first_name = "Jordan"
+        self.student.last_name = "Student"
+        self.student.email = "jordan.student@example.test"
+        self.student_profile.student_number = "EVSU-12345"
+        result = self.submit()
+        request = self.db.query(MaintenanceRequest).filter_by(id=result["id"]).one()
+
+        secretary_view = request_dict(request, self.secretary_a)
+        student_view = request_dict(request, self.student)
+
+        self.assertEqual(secretary_view["submitted_by"], self.student.id)
+        self.assertEqual(secretary_view["submitter"], "Anonymous Student")
+        self.assertIsNone(secretary_view["submitter_email"])
+        self.assertIsNone(secretary_view["student_number"])
+        self.assertEqual(secretary_view["academic_department"], "Engineering")
+        self.assertEqual(secretary_view["history"][0]["actor"], "Anonymous Student")
+        self.assertEqual(student_view["submitter"], "Jordan Student")
+        self.assertEqual(student_view["submitter_email"], "jordan.student@example.test")
+        self.assertEqual(student_view["student_number"], "EVSU-12345")
+        self.assertEqual(student_view["history"][0]["actor"], "Jordan Student")
+
+    def test_secretary_users_lists_exclude_student_accounts(self):
+        maintenance_users = list_users(self.db, self.admin)
+        department_users = list_users(self.db, self.secretary_a)
+
+        self.assertTrue(all(user["role"] != "student" for user in maintenance_users))
+        self.assertTrue(all(user["role"] != "student" for user in department_users))
 
     def test_verify_completion_accepts_legacy_query_parameters(self):
         request = MaintenanceRequest(
