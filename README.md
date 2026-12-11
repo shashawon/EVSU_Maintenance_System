@@ -43,10 +43,11 @@ starting the updated application:
 
 ```powershell
 psql -U postgres -d evsu_maintenance_db -f migrations/001_department_routing.sql
+psql -U postgres -d evsu_maintenance_db -f migrations/002_notification_management.sql
 ```
 
-Alternatively, open `migrations/001_department_routing.sql` in pgAdmin and run it against
-`evsu_maintenance_db`. The migration only adds tables, nullable
+Alternatively, open both migration files in pgAdmin and run them in order against
+`evsu_maintenance_db`. The migrations only add tables, nullable
 columns, foreign keys, and indexes. It preserves old text-based department and
 location values; it does not guess mappings for existing requests or secretary
 accounts. Configure those assignments in the admin screens after migration.
@@ -170,8 +171,11 @@ Requests:
 
 Notifications:
 - GET `/notifications`
+- GET `/notifications/unread-count`
 - POST `/notifications/{notification_id}/read`
 - POST `/notifications/read-all`
+- DELETE `/notifications/read` (soft-delete read notifications)
+- POST `/notifications/restore` (restore recently cleared notifications)
 
 Reports:
 - GET `/reports/summary`
