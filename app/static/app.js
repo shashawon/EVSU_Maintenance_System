@@ -174,7 +174,6 @@ function buildNavigation() {
     "Requests",
     "History",
     "Notifications",
-    "Profile",
   ];
   const nav = $("navigation");
   nav.innerHTML = "";
@@ -208,6 +207,11 @@ function buildNavigation() {
       nav.appendChild(b);
     });
   }
+  const profileButton = document.createElement("button");
+  profileButton.className = "nav-btn";
+  profileButton.textContent = "Profile";
+  profileButton.onclick = () => showPage("Profile");
+  nav.appendChild(profileButton);
 }
 function setActiveNav(name) {
   document
