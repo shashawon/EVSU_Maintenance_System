@@ -49,8 +49,16 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
 }
 
 @router.get("")
-def list_users(db: Session = Depends(get_db), user: User = Depends(require_roles("maintenance_secretary"))):
-    users = db.query(User).order_by(User.created_at.desc()).all()
+def list_users(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("maintenance_secretary", "department_secretary")),
+):
+    users = (
+        db.query(User)
+        .filter(User.role != "student")
+        .order_by(User.role, User.last_name, User.first_name)
+        .all()
+    )
     result = []
     for u in users:
         staff_profile = db.query(MaintenanceStaffProfile).filter_by(user_id=u.id).first() if u.role == "maintenance_staff" else None

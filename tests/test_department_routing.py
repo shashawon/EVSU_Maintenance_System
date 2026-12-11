@@ -662,6 +662,28 @@ class DepartmentRoutingTests(unittest.TestCase):
             )
         self.assertEqual(duplicate_confirmation.exception.status_code, 409)
 
+    def test_request_serialization_masks_student_pii_from_secretaries(self):
+        self.student_profile.student_number = "STUDENT-123"
+        result = self.submit()
+        request = self.db.query(MaintenanceRequest).filter_by(id=result["id"]).one()
+
+        secretary_view = request_dict(request, self.admin)
+        self.assertEqual(secretary_view["submitter"], "Anonymous Student")
+        self.assertIsNone(secretary_view["submitted_by"])
+        self.assertIsNone(secretary_view["submitter_email"])
+        self.assertIsNone(secretary_view["student_number"])
+        self.assertEqual(
+            secretary_view["academic_department"], self.department_b.name
+        )
+        self.assertEqual(
+            secretary_view["history"][0]["actor"], "Anonymous Student"
+        )
+
+        student_view = request_dict(request, self.student)
+        self.assertEqual(student_view["submitter"], "Student Test")
+        self.assertEqual(student_view["student_number"], "STUDENT-123")
+        self.assertEqual(student_view["submitted_by"], self.student.id)
+
 
 if __name__ == "__main__":
     unittest.main()

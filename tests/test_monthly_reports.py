@@ -138,6 +138,35 @@ class MonthlyReportServiceTests(unittest.TestCase):
         self.assertIn("Report Preparer", document_text)
         self.assertIn("JUDE J. JABILLES", document_text)
 
+    def test_student_submitter_identity_is_not_in_monthly_report(self):
+        student = self._user("student", "Private", "Student")
+        request = MaintenanceRequest(
+            request_code="REPORT-STUDENT",
+            submitted_by=student.id,
+            request_type="Plumbing",
+            location="Library",
+            description="Leaking tap",
+            status="resolved",
+        )
+        self.db.add(request)
+        self.db.flush()
+        self.db.add(
+            MaintenanceAssignment(
+                request_id=request.id,
+                staff_id=self.staff_profile.id,
+                assigned_by=self.maintenance_secretary.id,
+                completed_at=datetime(2026, 12, 4, 10),
+            )
+        )
+        self.db.commit()
+
+        report = prepare_monthly_report(self.db, 12, 2026)
+        entry = report["entries"][0]
+
+        self.assertEqual(entry["requestor_signature"], "")
+        self.assertNotIn("Private", str(entry))
+        self.assertNotIn("Student", str(entry))
+
 
 if __name__ == "__main__":
     unittest.main()

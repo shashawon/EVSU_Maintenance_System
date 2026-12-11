@@ -45,11 +45,24 @@ starting the updated application:
 psql -U postgres -d evsu_maintenance_db -f migrations/001_department_routing.sql
 ```
 
-Alternatively, open `migrations/001_department_routing.sql` in pgAdmin and run it against
-`evsu_maintenance_db`. The migration only adds tables, nullable
-columns, foreign keys, and indexes. It preserves old text-based department and
-location values; it does not guess mappings for existing requests or secretary
-accounts. Configure those assignments in the admin screens after migration.
+For notification soft deletion and request-linked notification navigation,
+also apply:
+
+```powershell
+psql -U postgres -d evsu_maintenance_db -f migrations/002_notification_archiving.sql
+```
+
+The migration adds `deleted_at` and nullable `request_id` columns to
+`notifications`. Notification archival does not affect monthly accomplishment
+reports: PDF/DOCX report data is selected from resolved maintenance requests
+and their staff assignments, not from notifications.
+
+Alternatively, open the relevant migration files in pgAdmin and run them in
+order against `evsu_maintenance_db`. The routing migration only adds tables,
+nullable columns, foreign keys, and indexes. It preserves old text-based
+department and location values; it does not guess mappings for existing
+requests or secretary accounts. Configure those assignments in the admin
+screens after migration.
 
 New databases can be initialized with the existing startup table creation.
 `Base.metadata.create_all()` does not replace the migration for an existing

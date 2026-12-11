@@ -135,9 +135,25 @@ def visible_query(db, user):
 @router.get("")
 def list_requests(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     rows = visible_query(db, user).order_by(MaintenanceRequest.created_at.desc()).all()
-    return [request_dict(r) for r in rows]
+    return [request_dict(r, user) for r in rows]
 
-def request_dict(r):
+def request_dict(r, viewer: User | None = None):
+    submitter = r.submitter
+    viewer = viewer or submitter
+    viewer_id = viewer.id if viewer else None
+    owns_request = viewer_id == r.submitted_by
+    is_student_submitter = bool(submitter and submitter.role == "student")
+    mask_student = is_student_submitter and not owns_request
+    student_profile = (
+        submitter.student_profile
+        if is_student_submitter and submitter.student_profile
+        else None
+    )
+    submitter_name = (
+        "Anonymous Student"
+        if mask_student
+        else f"{submitter.first_name} {submitter.last_name}" if submitter else ""
+    )
     history = sorted(
         r.histories,
         key=lambda h: (
@@ -147,8 +163,25 @@ def request_dict(r):
         reverse=True,
     )
     return {
-        "id": r.id, "request_code": r.request_code, "submitted_by": r.submitted_by,
-        "submitter": f"{r.submitter.first_name} {r.submitter.last_name}" if r.submitter else "",
+        "id": r.id, "request_code": r.request_code,
+        "submitted_by": None if mask_student else r.submitted_by,
+        "is_own_request": owns_request,
+        "submitter": submitter_name,
+        "submitter_email": (
+            submitter.email
+            if is_student_submitter and owns_request and submitter
+            else None
+        ),
+        "student_number": (
+            student_profile.student_number
+            if student_profile and owns_request
+            else None
+        ),
+        "academic_department": (
+            student_profile.academic_department.name
+            if student_profile and student_profile.academic_department
+            else None
+        ),
         "request_type": r.request_type, "location": r.location, "description": r.description,
         "location_id": r.location_id,
         "custom_location_description": r.custom_location_description,
@@ -164,11 +197,19 @@ def request_dict(r):
         "budget_available": r.budget_available, "materials_available": r.materials_available,
         "department_remarks": r.department_remarks, "rejection_reason": r.rejection_reason,
         "created_at": r.created_at.isoformat() if r.created_at else None,
-        "attachments": [{"id": a.id, "url": f"/uploads/{a.filename}", "name": a.original_filename,
+        "attachments": [{"id": a.id, "url": f"/uploads/{a.filename}",
+                         "name": (
+                             f"{'Progress' if a.attachment_type == 'progress' else 'Request'} photo"
+                             if mask_student else a.original_filename
+                         ),
                          "type": a.attachment_type,
                          "uploaded_at": a.uploaded_at.isoformat() if a.uploaded_at else None} for a in r.attachments],
         "history": [{"old_status": h.old_status, "new_status": h.new_status,
-                     "actor": f"{h.actor.first_name} {h.actor.last_name}" if h.actor else "",
+                     "actor": (
+                         "Anonymous Student"
+                         if h.actor and h.actor.role == "student" and h.actor.id != viewer_id
+                         else f"{h.actor.first_name} {h.actor.last_name}" if h.actor else ""
+                     ),
                      "remarks": h.remarks, "action": h.action,
                      "previous_department_id": h.previous_department_id,
                      "new_department_id": h.new_department_id,
@@ -268,13 +309,14 @@ def create_request(request_type: str = Form(...), location: str | None = Form(No
                                  filename=filename, original_filename=photo.filename))
     notify(
         db, user.id, "Request submitted",
-        f"{req.request_code} was submitted successfully", commit=False,
+        f"{req.request_code} was submitted successfully",
+        request_id=req.id, commit=False,
     )
     if secretary_profile:
         notify(
             db, secretary_profile.user_id, "New department maintenance request",
             f"{req.request_code} was routed to {responsible_department.name} for review.",
-            commit=False,
+            request_id=req.id, commit=False,
         )
     else:
         admins = db.query(User).filter_by(role="maintenance_secretary", is_active=True).all()
@@ -286,10 +328,10 @@ def create_request(request_type: str = Form(...), location: str | None = Form(No
         for admin in admins:
             notify(db, admin.id, "Request requires maintenance triage",
                    f"{req.request_code} requires manual routing. {triage_reason}",
-                   commit=False)
+                   request_id=req.id, commit=False)
     db.commit()
     db.refresh(req)
-    return request_dict(req)
+    return request_dict(req, user)
 
 @router.get("/{request_id}")
 def get_request(request_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
@@ -298,7 +340,7 @@ def get_request(request_id: int, db: Session = Depends(get_db), user: User = Dep
         raise HTTPException(404, "Request not found")
     if not visible_query(db, user).filter(MaintenanceRequest.id == request_id).first():
         raise HTTPException(403, "You are not authorized to view this request")
-    return request_dict(req)
+    return request_dict(req, user)
 
 @router.post("/{request_id}/department-review")
 def department_review(request_id: int, data: DepartmentReview, db: Session = Depends(get_db),
@@ -328,14 +370,15 @@ def department_review(request_id: int, data: DepartmentReview, db: Session = Dep
     record_status(db, req, user, "forwarded", data.department_remarks or "Reviewed by department")
     notify(
         db, req.submitted_by, "Request forwarded",
-        f"{req.request_code} was forwarded to maintenance", commit=False,
+        f"{req.request_code} was forwarded to maintenance",
+        request_id=req.id, commit=False,
     )
     admins = db.query(User).filter_by(role="maintenance_secretary", is_active=True).all()
     for admin in admins:
         notify(
             db, admin.id, "Department review completed",
             f"{req.request_code} was forwarded for a maintenance decision.",
-            commit=False,
+            request_id=req.id, commit=False,
         )
     db.commit()
     return {"message": "Request forwarded to maintenance secretary"}
@@ -386,12 +429,12 @@ def forward_triage_request(
     notify(
         db, secretary_profile.user_id, "New department maintenance request",
         f"{req.request_code} was routed to {department.name} for review.",
-        commit=False,
+        request_id=req.id, commit=False,
     )
     notify(
         db, req.submitted_by, "Request routed",
         f"{req.request_code} was forwarded to {department.name} for review.",
-        commit=False,
+        request_id=req.id, commit=False,
     )
     db.commit()
     return {"message": "Request forwarded to the Department Secretary"}
@@ -413,7 +456,10 @@ def maintenance_decision(request_id: int, data: Decision, db: Session = Depends(
     outcome = "approved" if decision == "approve" else "rejected"
     record_status(db, req, user, outcome, data.reason)
     db.commit()
-    notify(db, req.submitted_by, "Request decision", f"{req.request_code} was {outcome}.")
+    notify(
+        db, req.submitted_by, "Request decision",
+        f"{req.request_code} was {outcome}.", request_id=req.id,
+    )
     return {"message": f"Request {outcome}"}
 
 @router.post("/{request_id}/assign")
@@ -442,7 +488,10 @@ def assign_staff(request_id: int, data: AssignmentInput, db: Session = Depends(g
         f"Assigned to {staff.user.first_name} {staff.user.last_name}",
     )
     db.commit()
-    notify(db, staff.user_id, "New maintenance assignment", f"You have been assigned {req.request_code}")
+    notify(
+        db, staff.user_id, "New maintenance assignment",
+        f"You have been assigned {req.request_code}", request_id=req.id,
+    )
     return {"message": "Staff assigned successfully"}
 
 @router.delete("/{request_id}/assign/{staff_profile_id}")
@@ -489,7 +538,7 @@ def unassign_staff(
     notify(
         db, staff_user_id, "Assignment removed",
         f"Your assignment for {req.request_code} was removed.",
-        commit=False,
+        request_id=req.id, commit=False,
     )
     db.commit()
     return {"message": "Staff member unassigned", "status": req.status}
@@ -522,7 +571,11 @@ def staff_update(request_id: int, data: StatusUpdate, db: Session = Depends(get_
     if new_status == "awaiting_verification":
         secretaries = db.query(User).filter(User.role == "maintenance_secretary", User.is_active == True).all()
         for secretary in secretaries:
-            notify(db, secretary.id, "Completion awaiting verification", f"{req.request_code} is ready for verification")
+            notify(
+                db, secretary.id, "Completion awaiting verification",
+                f"{req.request_code} is ready for verification",
+                request_id=req.id,
+            )
     return {"message": "Work status updated"}
 
 @router.post("/{request_id}/verify-completion")
@@ -556,9 +609,15 @@ def verify_completion(
         for a in req.assignments:
             a.completed_at = None
     db.commit()
-    notify(db, req.submitted_by, "Maintenance update", f"{req.request_code}: {req.status}")
+    notify(
+        db, req.submitted_by, "Maintenance update",
+        f"{req.request_code}: {req.status}", request_id=req.id,
+    )
     for a in req.assignments:
-        notify(db, a.staff_profile.user_id, "Completion review", f"{req.request_code}: {req.status}")
+        notify(
+            db, a.staff_profile.user_id, "Completion review",
+            f"{req.request_code}: {req.status}", request_id=req.id,
+        )
     return {"message": "Completion review saved", "status": req.status}
 
 @router.post("/{request_id}/cancel")
@@ -592,9 +651,15 @@ def cancel_request(request_id: int, db: Session = Depends(get_db),
         raise HTTPException(400, "This request can no longer be cancelled")
     record_status(db, req, user, "cancelled", cancellation_remarks)
     db.commit()
-    notify(db, req.submitted_by, "Request cancelled", f"{req.request_code} was cancelled")
+    notify(
+        db, req.submitted_by, "Request cancelled",
+        f"{req.request_code} was cancelled", request_id=req.id,
+    )
     for a in req.assignments:
-        notify(db, a.staff_profile.user_id, "Request cancelled", f"{req.request_code} was cancelled")
+        notify(
+            db, a.staff_profile.user_id, "Request cancelled",
+            f"{req.request_code} was cancelled", request_id=req.id,
+        )
     return {"message": "Request cancelled", "status": req.status}
 
 @router.post("/{request_id}/upload")
