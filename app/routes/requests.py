@@ -1,4 +1,4 @@
-import os, uuid
+import uuid
 from datetime import datetime, timezone
 from fastapi import (
     APIRouter,
@@ -20,17 +20,9 @@ from app.models.models import (
 )
 from app.security import get_current_user, require_roles
 from app.services.notifications import notify
+from app.services.uploads import save_uploaded_photo
 
 router = APIRouter(prefix="/requests", tags=["Maintenance Requests"])
-UPLOAD_DIR = "uploads"
-MAX_PHOTO_SIZE = 5 * 1024 * 1024
-PHOTO_CONTENT_TYPES = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".webp": "image/webp",
-}
-os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 class DepartmentReview(BaseModel):
     budget_available: bool | None = None
@@ -69,48 +61,6 @@ def record_status(
                                 new_department_id=new_department_id,
                                 previous_secretary_id=previous_secretary_id,
                                 new_secretary_id=new_secretary_id))
-
-def _has_valid_photo_signature(header, content_type):
-    if content_type == "image/jpeg":
-        return header.startswith(b"\xff\xd8\xff")
-    if content_type == "image/png":
-        return header.startswith(b"\x89PNG\r\n\x1a\n")
-    if content_type == "image/webp":
-        return header[:4] == b"RIFF" and header[8:12] == b"WEBP"
-    return False
-
-def save_uploaded_photo(photo: UploadFile) -> str:
-    extension = os.path.splitext(photo.filename or "")[1].lower()
-    content_type = (photo.content_type or "").lower().strip()
-    if extension not in PHOTO_CONTENT_TYPES:
-        raise HTTPException(400, "Only JPG, PNG, and WEBP photos are allowed")
-    if content_type != PHOTO_CONTENT_TYPES[extension]:
-        raise HTTPException(400, "Photo extension and MIME type do not match")
-
-    filename = f"{uuid.uuid4().hex}{extension}"
-    path = os.path.join(UPLOAD_DIR, filename)
-    size = 0
-    header = bytearray()
-    saved = False
-    try:
-        with open(path, "wb") as out:
-            while True:
-                chunk = photo.file.read(64 * 1024)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > MAX_PHOTO_SIZE:
-                    raise HTTPException(413, "Photo must be 5 MB or smaller")
-                if len(header) < 12:
-                    header.extend(chunk[:12 - len(header)])
-                out.write(chunk)
-        if not _has_valid_photo_signature(bytes(header), content_type):
-            raise HTTPException(400, "Photo contents do not match the declared image type")
-        saved = True
-        return filename
-    finally:
-        if not saved and os.path.exists(path):
-            os.remove(path)
 
 def visible_query(db, user):
     q = db.query(MaintenanceRequest)

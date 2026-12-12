@@ -42,6 +42,7 @@ from app.routes.requests import (
     verify_completion,
 )
 import app.routes.requests as requests_router
+import app.services.uploads as uploads_service
 from app.routes.departments import (
     AssignmentDecision,
     DepartmentChoice,
@@ -477,7 +478,7 @@ class DepartmentRoutingTests(unittest.TestCase):
             headers=Headers({"content-type": "image/png"}),
         )
         with tempfile.TemporaryDirectory() as upload_dir:
-            with patch.object(requests_router, "UPLOAD_DIR", upload_dir):
+            with patch.object(uploads_service, "UPLOAD_DIR", upload_dir):
                 with self.assertRaises(HTTPException) as error:
                     save_uploaded_photo(photo)
 

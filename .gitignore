@@ -3,6 +3,7 @@ venv/
 __pycache__/
 *.pyc
 .env
+.env copy.example
 uploads/*
 !uploads/.gitkeep
 .pytest_cache/

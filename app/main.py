@@ -82,29 +82,16 @@ def sync_notification_schema():
             "ON notifications(request_id)"
         ))
 
-# @app.on_event("startup")
-# def bootstrap_maintenance_secretary():
-#     email = os.getenv("BOOTSTRAP_ADMIN_EMAIL")
-#     password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD")
-#     if not email or not password:
-#         return
-#     db = SessionLocal()
-#     try:
-#         existing = db.query(User).filter_by(email=email.lower()).first()
-#         if not existing:
-#             user = User(
-#                 first_name=os.getenv("BOOTSTRAP_ADMIN_FIRST_NAME", "Maintenance"),
-#                 last_name=os.getenv("BOOTSTRAP_ADMIN_LAST_NAME", "Secretary"),
-#                 email=email.lower(), password_hash=hash_password(password),
-#                 role="maintenance_secretary", is_verified=True, is_active=True
-#             )
-#             db.add(user)
-#             db.flush()
-#             db.add(MaintenanceSecretaryProfile(user_id=user.id, office_name="Maintenance Office"))
-#             db.commit()
-#             print(f"Bootstrap maintenance secretary created: {email}")
-#     finally:
-#         db.close()
+@app.on_event("startup")
+def sync_user_profile_schema():
+    with engine.begin() as connection:
+        connection.execute(text(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_filename VARCHAR(255)"
+        ))
+        connection.execute(text(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+            "email_notifications BOOLEAN NOT NULL DEFAULT TRUE"
+        ))
 
 @app.on_event("startup")
 def bootstrap_maintenance_secretary():

@@ -13,6 +13,8 @@ class User(Base):
     last_name = Column(String(100), nullable=False)
     email = Column(String(180), unique=True, nullable=False, index=True)
     password_hash = Column(String(255), nullable=True)
+    avatar_filename = Column(String(255), nullable=True)
+    email_notifications = Column(Boolean, default=True, nullable=False)
     role = Column(String(40), nullable=False, default="student")
     is_verified = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)

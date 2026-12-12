@@ -9,7 +9,9 @@ let undoBannerTimeout = null;
 let previousErrorFocus = null;
 const $ = (id) => document.getElementById(id);
 const formatStatus = (status = "") =>
-  String(status).replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  String(status)
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
 const roleLabels = {
   student: "Student",
   department_secretary: "Department Secretary",
@@ -36,20 +38,27 @@ async function api(path, options = {}) {
 }
 function readableError(detail) {
   if (Array.isArray(detail)) {
-    return detail.map((item) => {
-      const field = Array.isArray(item.loc) ? item.loc.slice(1).join(" → ") : "";
-      return `${field ? `${field}: ` : ""}${item.msg || "Invalid value"}`;
-    }).join("\n");
+    return detail
+      .map((item) => {
+        const field = Array.isArray(item.loc)
+          ? item.loc.slice(1).join(" → ")
+          : "";
+        return `${field ? `${field}: ` : ""}${item.msg || "Invalid value"}`;
+      })
+      .join("\n");
   }
   if (typeof detail === "string" && detail.trim()) return detail;
   if (detail && typeof detail === "object") {
-    return detail.message || detail.msg || "The request could not be completed.";
+    return (
+      detail.message || detail.msg || "The request could not be completed."
+    );
   }
   return "The request could not be completed.";
 }
 function showError(title, message) {
   const modal = $("error-modal");
-  if (modal.classList.contains("hidden")) previousErrorFocus = document.activeElement;
+  if (modal.classList.contains("hidden"))
+    previousErrorFocus = document.activeElement;
   $("error-title").textContent = title || "Something went wrong";
   $("error-message").textContent = message || "Please try again.";
   modal.classList.remove("hidden");
@@ -93,13 +102,29 @@ $("error-modal").addEventListener("click", (event) => {
   if (event.target === $("error-modal")) closeError();
 });
 window.addEventListener("unhandledrejection", (event) => {
-  showError("Something went wrong", event.reason?.message || String(event.reason || "Please try again."));
+  showError(
+    "Something went wrong",
+    event.reason?.message || String(event.reason || "Please try again."),
+  );
   event.preventDefault();
 });
 function toast(message) {
   $("toast").textContent = message;
   $("toast").style.display = "block";
   setTimeout(() => ($("toast").style.display = "none"), 3500);
+}
+function renderAvatar(element, user) {
+  if (!element || !user) return;
+  if (user.avatar_url) {
+    const image = document.createElement("img");
+    image.src = user.avatar_url;
+    image.alt = user.name || "Profile photo";
+    element.replaceChildren(image);
+  } else {
+    const initials =
+      `${user.first_name?.[0] || ""}${user.last_name?.[0] || ""}`.toUpperCase();
+    element.textContent = initials || "U";
+  }
 }
 function showMessage(message) {
   $("auth-message").textContent = message;
@@ -215,8 +240,19 @@ async function loadApp() {
     $("app-view").classList.remove("hidden");
     $("sidebar-toggle").classList.remove("hidden");
     $("side-name").textContent = currentUser.name;
-    $("avatar").textContent = currentUser.first_name[0].toUpperCase();
+    renderAvatar($("avatar"), currentUser);
     $("side-role").textContent = roleLabels[currentUser.role];
+    const profileShortcut = document.querySelector(".profile-mini");
+    profileShortcut.setAttribute("role", "button");
+    profileShortcut.setAttribute("tabindex", "0");
+    profileShortcut.setAttribute("aria-label", "Open your profile");
+    profileShortcut.onclick = () => showPage("Profile");
+    profileShortcut.onkeydown = (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        showPage("Profile");
+      }
+    };
     $("role-pill").textContent = roleLabels[currentUser.role];
     $("user-area").textContent = currentUser.name;
     buildNavigation();
@@ -243,22 +279,21 @@ async function loadApp() {
   }
 }
 function buildNavigation() {
-  const common = [
-    "Dashboard",
-    "Requests",
-    "History",
-    "Notifications",
-  ];
+  const common = ["Dashboard", "Requests", "History", "Notifications"];
   const nav = $("navigation");
   if (!nav.dataset.scrollIndicatorBound) {
-    nav.addEventListener("scroll", () => {
-      nav.classList.add("is-scrolling");
-      clearTimeout(nav.scrollIndicatorTimeout);
-      nav.scrollIndicatorTimeout = setTimeout(
-        () => nav.classList.remove("is-scrolling"),
-        650,
-      );
-    }, { passive: true });
+    nav.addEventListener(
+      "scroll",
+      () => {
+        nav.classList.add("is-scrolling");
+        clearTimeout(nav.scrollIndicatorTimeout);
+        nav.scrollIndicatorTimeout = setTimeout(
+          () => nav.classList.remove("is-scrolling"),
+          650,
+        );
+      },
+      { passive: true },
+    );
     nav.dataset.scrollIndicatorBound = "true";
   }
   nav.innerHTML = "";
@@ -267,7 +302,8 @@ function buildNavigation() {
     b.className = "nav-btn";
     b.dataset.page = name;
     if (name === "Notifications") {
-      b.innerHTML = 'Notifications <span id="notification-badge" class="notification-badge hidden" aria-label="Unread notifications">0</span>';
+      b.innerHTML =
+        'Notifications <span id="notification-badge" class="notification-badge hidden" aria-label="Unread notifications">0</span>';
     } else {
       b.textContent = name;
     }
@@ -384,7 +420,10 @@ async function dashboard() {
   const counts = {
     total: currentRequests.length,
     pending: currentRequests.filter(
-      (r) => !["resolved", "rejected", "cancelled", "in_progress"].includes(r.status),
+      (r) =>
+        !["resolved", "rejected", "cancelled", "in_progress"].includes(
+          r.status,
+        ),
     ).length,
     in_progress: currentRequests.filter((r) => r.status === "in_progress")
       .length,
@@ -648,18 +687,24 @@ async function viewRequest(id) {
   const actions = sections.join("");
   const attachments = r.attachments || [];
   const attachmentMarkup = attachments.length
-    ? attachments.map((attachment) =>
-        `<article class="attachment-item"><a href="${escapeHtml(attachment.url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(attachment.url)}" alt="${escapeHtml(attachment.name)}" loading="lazy"></a><div class="attachment-meta"><b>${escapeHtml(attachment.name)}</b><span>${attachment.type === "progress" ? "Progress photo" : "Request photo"}</span><small>${attachment.uploaded_at ? new Date(attachment.uploaded_at).toLocaleString() : ""}</small></div></article>`,
-      ).join("")
+    ? attachments
+        .map(
+          (attachment) =>
+            `<article class="attachment-item"><a href="${escapeHtml(attachment.url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(attachment.url)}" alt="${escapeHtml(attachment.name)}" loading="lazy"></a><div class="attachment-meta"><b><span>${attachment.type === "progress" ? "Progress photo" : "Request photo"}</span></b><small>${attachment.uploaded_at ? new Date(attachment.uploaded_at).toLocaleString() : ""}</small></div></article>`,
+        )
+        .join("")
     : '<p class="muted">No photos attached yet.</p>';
   const history = [...(r.history || [])].reverse();
   const timelineMarkup = history.length
-    ? history.map((entry, index) => {
-        const routing = entry.previous_department || entry.new_department
-          ? `<p class="timeline-routing">Routing: ${escapeHtml(entry.previous_department || "Unassigned")} → ${escapeHtml(entry.new_department || "Unassigned")}${entry.previous_secretary || entry.new_secretary ? ` · Secretary: ${escapeHtml(entry.previous_secretary || "Unassigned")} → ${escapeHtml(entry.new_secretary || "Unassigned")}` : ""}</p>`
-          : "";
-        return `<li class="timeline-item ${index === history.length - 1 ? "active" : "completed"}"><span class="timeline-node" aria-hidden="true"></span><div class="timeline-content"><div class="timeline-heading"><span class="status ${escapeHtml(entry.new_status)}">${formatStatus(entry.new_status)}</span><time>${entry.changed_at ? new Date(entry.changed_at).toLocaleString() : ""}</time></div>${entry.actor ? `<p class="timeline-actor">by ${escapeHtml(entry.actor)}</p>` : ""}${entry.remarks ? `<p class="timeline-remarks">${escapeHtml(entry.remarks)}</p>` : ""}${routing}</div></li>`;
-      }).join("")
+    ? history
+        .map((entry, index) => {
+          const routing =
+            entry.previous_department || entry.new_department
+              ? `<p class="timeline-routing">Routing: ${escapeHtml(entry.previous_department || "Unassigned")} → ${escapeHtml(entry.new_department || "Unassigned")}${entry.previous_secretary || entry.new_secretary ? ` · Secretary: ${escapeHtml(entry.previous_secretary || "Unassigned")} → ${escapeHtml(entry.new_secretary || "Unassigned")}` : ""}</p>`
+              : "";
+          return `<li class="timeline-item ${index === history.length - 1 ? "active" : "completed"}"><span class="timeline-node" aria-hidden="true"></span><div class="timeline-content"><div class="timeline-heading"><span class="status ${escapeHtml(entry.new_status)}">${formatStatus(entry.new_status)}</span><time>${entry.changed_at ? new Date(entry.changed_at).toLocaleString() : ""}</time></div>${entry.actor ? `<p class="timeline-actor">by ${escapeHtml(entry.actor)}</p>` : ""}${entry.remarks ? `<p class="timeline-remarks">${escapeHtml(entry.remarks)}</p>` : ""}${routing}</div></li>`;
+        })
+        .join("")
     : '<li class="timeline-empty muted">No status updates recorded.</li>';
   $("main-content").innerHTML =
     `<button class="action" onclick="showPage('Requests')">← Back to Requests</button><div class="detail-card request-detail-grid"><section class="request-info-panel"><h2>${escapeHtml(r.request_code)} <span class="status ${escapeHtml(r.status)}">${formatStatus(r.status)}</span></h2><p><b>Submitted by:</b> <span>${escapeHtml(r.submitter || "Anonymous Student")}</span></p>${r.academic_department ? `<p><b>Academic department:</b> ${escapeHtml(r.academic_department)}</p>` : ""}<p><b>Type:</b> ${escapeHtml(r.request_type)} &nbsp; <b>Location:</b> ${escapeHtml(r.location)}</p>${r.custom_location_description ? `<p><b>Location details:</b> ${escapeHtml(r.custom_location_description)}</p>` : ""}<p><b>Responsible department:</b> ${escapeHtml(r.responsible_department || "Not assigned")}</p><p><b>Department Secretary:</b> ${escapeHtml(r.assigned_department_secretary || "Not assigned")}</p><p><b>Description:</b> ${escapeHtml(r.description)}</p><p><b>Additional details:</b> ${escapeHtml(r.additional_details || "None")}</p><p><b>Budget available:</b> ${r.budget_available == null ? "Not specified" : r.budget_available ? "Yes" : "No"} &nbsp; <b>Materials available:</b> ${r.materials_available == null ? "Not specified" : r.materials_available ? "Yes" : "No"}</p><p><b>Department remarks:</b> ${escapeHtml(r.department_remarks || "None")}</p><p><b>Assigned staff:</b> ${assignedStaffMarkup}</p><p><b>Rejection reason:</b> ${escapeHtml(r.rejection_reason || "None")}</p><form id="progress-upload" class="toolbar"><input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" required><button class="action">Upload progress photo</button></form></section><aside class="attachment-panel"><h3>Photos &amp; Attachments</h3><div class="attachment-gallery">${attachmentMarkup}</div></aside></div><div class="detail-card"><h3>Progress Timeline</h3><ol class="progress-timeline">${timelineMarkup}</ol></div>${actions ? `<div class="detail-card">${actions}</div>` : ""}`;
@@ -834,10 +879,13 @@ async function notificationsPage() {
 }
 
 function renderNotifications() {
-  const rows = notificationFilter === "unread"
-    ? notificationRows.filter((notification) => !notification.is_read)
-    : notificationRows;
-  const readCount = notificationRows.filter((notification) => notification.is_read).length;
+  const rows =
+    notificationFilter === "unread"
+      ? notificationRows.filter((notification) => !notification.is_read)
+      : notificationRows;
+  const readCount = notificationRows.filter(
+    (notification) => notification.is_read,
+  ).length;
   $("main-content").innerHTML =
     `<div class="section-head"><h2>Notifications</h2><div class="notification-actions"><div class="notification-filters" role="group" aria-label="Filter notifications"><button type="button" class="action ${notificationFilter === "all" ? "selected" : ""}" data-notification-filter="all">All</button><button type="button" class="action ${notificationFilter === "unread" ? "selected" : ""}" data-notification-filter="unread">Unread</button></div><button type="button" class="action" id="clear-read"${readCount ? "" : " disabled"}>Clear read</button><button type="button" class="action" id="read-all"${notificationRows.some((item) => !item.is_read) ? "" : " disabled"}>Mark all as read</button></div></div>${
       rows.length
@@ -856,7 +904,8 @@ function renderNotifications() {
     });
   });
   document.querySelectorAll(".notification-card").forEach((card) => {
-    const activate = () => openNotification(Number(card.dataset.notificationId));
+    const activate = () =>
+      openNotification(Number(card.dataset.notificationId));
     card.addEventListener("click", activate);
     card.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
@@ -892,7 +941,10 @@ async function openNotification(id) {
 async function markAllNotificationsRead() {
   try {
     await api("/notifications/read-all", { method: "POST" });
-    notificationRows = notificationRows.map((item) => ({ ...item, is_read: true }));
+    notificationRows = notificationRows.map((item) => ({
+      ...item,
+      is_read: true,
+    }));
     renderNotifications();
     await updateUnreadCount();
   } catch (error) {
@@ -910,7 +962,8 @@ async function clearReadNotifications() {
     const result = await api("/notifications/read", { method: "DELETE" });
     notificationRows = await api("/notifications");
     renderNotifications();
-    $("undo-message").textContent = `Cleared ${result.cleared_count} read notifications.`;
+    $("undo-message").textContent =
+      `Cleared ${result.cleared_count} read notifications.`;
     $("undo-banner").classList.remove("hidden");
     window.clearTimeout(undoBannerTimeout);
     undoBannerTimeout = window.setTimeout(
@@ -974,9 +1027,6 @@ $("undo-clear").addEventListener("click", undoClearNotifications);
 
 function profilePage() {
   const profile = currentUser.profile || {};
-  const initials =
-    `${currentUser.first_name?.[0] || ""}${currentUser.last_name?.[0] || ""}`.toUpperCase();
-
   const memberSince = currentUser.created_at
     ? new Date(currentUser.created_at).toLocaleDateString("en-US", {
         month: "short",
@@ -988,7 +1038,9 @@ function profilePage() {
   const profileEntries = Object.entries(profile).filter(
     ([key]) => key !== "id" && key !== "office_name",
   );
-  const officeName = Object.entries(profile).find(([key]) => key === "office_name");
+  const officeName = Object.entries(profile).find(
+    ([key]) => key === "office_name",
+  );
   const profileDetails = [
     ["Account Status", currentUser.is_verified ? "Verified" : "Not Verified"],
     ["Role", roleLabels[currentUser.role] || currentUser.role],
@@ -1000,9 +1052,11 @@ function profilePage() {
       ([key, value]) => `
       <div class="profile-detail-row">
         <span>${escapeHtml(key === "department_name" ? "Department" : key.replaceAll("_", " "))}</span>
-        ${key === "Account Status"
-          ? `<strong class="verified-status ${currentUser.is_verified ? "verified" : "unverified"}">${currentUser.is_verified ? "Verified &#10003;" : "Not Verified"}</strong>`
-          : `<strong>${escapeHtml(value ?? "Not provided")}</strong>`}
+        ${
+          key === "Account Status"
+            ? `<strong class="verified-status ${currentUser.is_verified ? "verified" : "unverified"}">${currentUser.is_verified ? "Verified &#10003;" : "Not Verified"}</strong>`
+            : `<strong>${escapeHtml(value ?? "Not provided")}</strong>`
+        }
       </div>
     `,
     )
@@ -1012,12 +1066,21 @@ function profilePage() {
     <div class="profile-layout">
 
       <div class="profile-identity">
-        <div class="profile-large-avatar">${escapeHtml(initials)}</div>
+        <div class="profile-avatar-wrapper">
+          <div id="profile-avatar" class="profile-large-avatar" role="button" tabindex="0" aria-label="Edit profile photo"></div>
+          <button id="profile-avatar-edit" class="profile-avatar-edit" type="button" aria-label="Edit profile photo">Edit Photo</button>
+          <input id="profile-avatar-input" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden>
+        </div>
         <h2>${escapeHtml(currentUser.name)}</h2>
         <p>${escapeHtml(currentUser.email)}</p>
         <span class="profile-role-badge">
           ${escapeHtml(roleLabels[currentUser.role] || currentUser.role)}
         </span>
+        ${
+          currentUser.avatar_url
+            ? '<button id="remove-avatar" class="link-button profile-remove-avatar" type="button">Remove Photo</button>'
+            : ""
+        }
       </div>
 
       <div class="profile-information">
@@ -1031,15 +1094,253 @@ function profilePage() {
         <h3 class="profile-section-title">Account Settings</h3>
 
         <div class="profile-info-card profile-settings">
-          <div class="profile-setting-row">
-            <span><strong>♙</strong> Change Password</span>
-            <span>›</span>
-          </div>
+          <button class="profile-setting-row" type="button" data-profile-setting="password">
+            <span><strong aria-hidden="true">♙</strong> Change Password</span><span aria-hidden="true">›</span>
+          </button>
+          <button class="profile-setting-row" type="button" data-profile-setting="notifications">
+            <span><strong aria-hidden="true">♧</strong> Notification Preferences</span><span aria-hidden="true">›</span>
+          </button>
+          <button class="profile-setting-row profile-setting-danger" type="button" data-profile-setting="delete">
+            <span><strong aria-hidden="true">!</strong> Delete Account</span><span aria-hidden="true">›</span>
+          </button>
         </div>
 
       </div>
     </div>
   `;
+
+  renderAvatar($("avatar"), currentUser);
+  const profileAvatar = $("profile-avatar");
+  renderAvatar(profileAvatar, currentUser);
+  profileAvatar.setAttribute(
+    "aria-label",
+    currentUser.avatar_url
+      ? "Change profile photo"
+      : "Upload a profile photo",
+  );
+  const openPhotoPicker = () => $("profile-avatar-input").click();
+  profileAvatar.addEventListener("click", openPhotoPicker);
+  profileAvatar.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openPhotoPicker();
+    }
+  });
+  $("profile-avatar-edit").addEventListener("click", openPhotoPicker);
+  $("profile-avatar-input").addEventListener("change", uploadProfileAvatar);
+  $("remove-avatar")?.addEventListener("click", removeProfileAvatar);
+  document.querySelectorAll("[data-profile-setting]").forEach((row) => {
+    row.addEventListener("click", () => {
+      if (row.dataset.profileSetting === "password") openPasswordSettings();
+      if (row.dataset.profileSetting === "notifications")
+        openNotificationSettings();
+      if (row.dataset.profileSetting === "delete") openDeleteAccountSettings();
+    });
+  });
+}
+
+async function uploadProfileAvatar(event) {
+  const input = event.currentTarget;
+  const photo = input.files?.[0];
+  if (!photo) return;
+  try {
+    const body = new FormData();
+    body.append("photo", photo);
+    await api("/users/me/avatar", { method: "POST", body });
+    currentUser = await api("/users/me");
+    renderAvatar($("avatar"), currentUser);
+    if (currentPage === "Profile") profilePage();
+    toast("Profile photo updated");
+  } catch (error) {
+    showError("Unable to update profile photo", error.message);
+  } finally {
+    input.value = "";
+  }
+}
+
+async function removeProfileAvatar() {
+  try {
+    await api("/users/me/avatar", { method: "DELETE" });
+    currentUser = await api("/users/me");
+    renderAvatar($("avatar"), currentUser);
+    profilePage();
+    toast("Profile photo removed");
+  } catch (error) {
+    showError("Unable to remove profile photo", error.message);
+  }
+}
+
+function openProfileModal(title, content, submitLabel, onSubmit) {
+  document.querySelector("#profile-modal")?.remove();
+  const previousFocus = document.activeElement;
+  const backdrop = document.createElement("div");
+  backdrop.id = "profile-modal";
+  backdrop.className = "profile-modal-backdrop";
+  backdrop.innerHTML = `
+    <section class="profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+      <div class="profile-modal-heading">
+        <h2 id="profile-modal-title">${escapeHtml(title)}</h2>
+        <button class="secretary-modal-close" type="button" aria-label="Close dialog">&times;</button>
+      </div>
+      <form class="profile-modal-form">
+        ${content}
+        <div class="profile-modal-actions">
+          <button class="action profile-modal-cancel" type="button">Cancel</button>
+          <button class="primary profile-modal-submit" type="submit">${escapeHtml(submitLabel)}</button>
+        </div>
+      </form>
+    </section>
+  `;
+  document.body.appendChild(backdrop);
+  const dialog = backdrop.querySelector('[role="dialog"]');
+  const form = backdrop.querySelector("form");
+  const close = () => {
+    document.removeEventListener("keydown", handleKeydown);
+    backdrop.remove();
+    if (previousFocus?.isConnected) previousFocus.focus();
+  };
+  const handleKeydown = (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const controls = [...dialog.querySelectorAll(
+      "button:not([disabled]), input:not([disabled])",
+    )];
+    const first = controls[0];
+    const last = controls[controls.length - 1];
+    if (!dialog.contains(document.activeElement)) {
+      event.preventDefault();
+      first.focus();
+    } else if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+  backdrop.querySelector(".secretary-modal-close").addEventListener("click", close);
+  backdrop.querySelector(".profile-modal-cancel").addEventListener("click", close);
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) close();
+  });
+  document.addEventListener("keydown", handleKeydown);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submitButton = form.querySelector(".profile-modal-submit");
+    submitButton.disabled = true;
+    try {
+      await onSubmit(new FormData(form), close);
+    } finally {
+      if (submitButton.isConnected) submitButton.disabled = false;
+    }
+  });
+  (dialog.querySelector("input") || dialog.querySelector("button")).focus();
+}
+
+function openPasswordSettings() {
+  const hasPassword = Boolean(currentUser.has_password);
+  const currentPasswordField = hasPassword
+    ? '<label>Current Password<input name="current_password" type="password" autocomplete="current-password" required></label>'
+    : "";
+  openProfileModal(
+    hasPassword ? "Change Password" : "Set Password",
+    `${currentPasswordField}
+      <label>New Password<input name="new_password" type="password" minlength="8" autocomplete="new-password" required></label>
+      <label>Confirm New Password<input name="confirm_password" type="password" minlength="8" autocomplete="new-password" required></label>`,
+    hasPassword ? "Update Password" : "Set Password",
+    async (form, close) => {
+      const currentPassword = form.get("current_password");
+      const newPassword = form.get("new_password");
+      if (newPassword.length < 8) {
+        showError("Unable to change password", "New password must be at least 8 characters.");
+        return;
+      }
+      if (newPassword !== form.get("confirm_password")) {
+        showError("Unable to change password", "The new passwords do not match.");
+        return;
+      }
+      if (currentPassword && currentPassword === newPassword) {
+        showError("Unable to change password", "New password must differ from the current password.");
+        return;
+      }
+      try {
+        await api("/users/me/password", {
+          method: "POST",
+          body: {
+            current_password: currentPassword || null,
+            new_password: newPassword,
+          },
+        });
+        currentUser = await api("/users/me");
+        close();
+        toast("Password updated successfully");
+      } catch (error) {
+        showError("Unable to change password", error.message);
+      }
+    },
+  );
+}
+
+function openNotificationSettings() {
+  openProfileModal(
+    "Notification Preferences",
+    `<label class="profile-toggle-row">
+      <input name="email_notifications" type="checkbox" ${currentUser.email_notifications ? "checked" : ""}>
+      <span>Email notifications</span>
+    </label>
+    <p class="muted">Choose whether you want to receive maintenance updates by email.</p>`,
+    "Save Preferences",
+    async (form, close) => {
+      try {
+        const result = await api("/users/me/preferences", {
+          method: "PATCH",
+          body: { email_notifications: form.get("email_notifications") === "on" },
+        });
+        currentUser.email_notifications = result.email_notifications;
+        close();
+        toast("Notification preferences saved");
+      } catch (error) {
+        showError("Unable to save preferences", error.message);
+      }
+    },
+  );
+}
+
+function openDeleteAccountSettings() {
+  const passwordField = currentUser.has_password
+    ? '<label>Password<input name="password" type="password" autocomplete="current-password" required></label>'
+    : "";
+  openProfileModal(
+    "Delete Account",
+    `<p class="profile-delete-warning">This will deactivate your account. Existing maintenance requests and audit history will be preserved.</p>
+      <label>Type DELETE to confirm<input name="confirmation" autocomplete="off" required></label>
+      ${passwordField}`,
+    "Delete Account",
+    async (form, close) => {
+      if (form.get("confirmation") !== "DELETE") {
+        showError("Unable to close account", 'Type "DELETE" exactly to confirm.');
+        return;
+      }
+      try {
+        await api("/users/me/delete", {
+          method: "POST",
+          body: {
+            confirmation: form.get("confirmation"),
+            password: form.get("password") || null,
+          },
+        });
+        localStorage.removeItem("evsu_token");
+        token = null;
+        location.reload();
+      } catch (error) {
+        showError("Unable to close account", error.message);
+      }
+    },
+  );
 }
 async function usersPage() {
   const rows = await api("/users");
@@ -1245,13 +1546,19 @@ async function departmentSecretariesPage() {
     `<div class="section-head"><h2>Department Secretaries</h2></div><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Department</th><th>Verified</th><th>Account</th><th>Assignment</th><th>Pending requests</th><th>Assigned date</th><th>Actions</th></tr></thead><tbody>${departmentSecretaryRows.map((secretary) => `<tr><td>${escapeHtml(secretary.name)}</td><td>${escapeHtml(secretary.email)}</td><td>${escapeHtml(secretary.department || "Not assigned")}</td><td>${secretary.is_verified ? "Verified" : "Unverified"}</td><td>${secretary.is_active ? "Active" : "Inactive"}</td><td>${escapeHtml(formatStatus(secretary.assignment_status))}</td><td>${secretary.pending_requests}</td><td>${secretary.assigned_at ? new Date(secretary.assigned_at).toLocaleDateString() : "?"}</td><td><button class="action" onclick="secretaryDetails(${secretary.profile_id})">View</button></td></tr>`).join("")}</tbody></table></div>`;
 }
 async function secretaryDetails(profileId) {
-  const secretary = departmentSecretaryRows.find((item) => item.profile_id === profileId);
+  const secretary = departmentSecretaryRows.find(
+    (item) => item.profile_id === profileId,
+  );
   if (!secretary) return;
   closeSecretaryDetails();
-  const pendingActions = secretary.assignment_status === "pending"
-    ? `<button class="primary" onclick="decideSecretary(${secretary.profile_id},true)">Approve assignment</button><button class="action" onclick="decideSecretary(${secretary.profile_id},false)">Reject</button>`
-    : "";
-  document.body.insertAdjacentHTML("beforeend", `<div class="secretary-modal-backdrop" id="secretary-modal" onclick="if(event.target===this)closeSecretaryDetails()"><section class="secretary-modal" role="dialog" aria-modal="true" aria-labelledby="secretary-modal-title"><div class="secretary-modal-heading"><div><p class="eyebrow">Department Secretary</p><h2 id="secretary-modal-title">${escapeHtml(secretary.name)}</h2></div><button class="secretary-modal-close" aria-label="Close" onclick="closeSecretaryDetails()">&times;</button></div><div class="secretary-modal-details"><p><b>Email</b><span>${escapeHtml(secretary.email)}</span></p><p><b>Contact</b><span>${escapeHtml(secretary.contact || "Not provided")}</span></p><p><b>Department</b><span>${escapeHtml(secretary.department || "Not assigned")}</span></p><p><b>Email verification</b><span>${secretary.is_verified ? "Verified" : "Unverified"}</span></p><p><b>Account status</b><span>${secretary.is_active ? "Active" : "Inactive"}</span></p><p><b>Assignment</b><span>${escapeHtml(formatStatus(secretary.assignment_status))}</span></p><p><b>Assigned date</b><span>${secretary.assigned_at ? new Date(secretary.assigned_at).toLocaleString() : "Not assigned"}</span></p><p><b>Pending requests</b><span>${secretary.pending_requests}</span></p></div><div class="secretary-modal-actions"><button class="action" onclick="viewSecretaryRequests(${secretary.profile_id})">Requests</button>${pendingActions}<button class="action" onclick="changeSecretaryDepartment(${secretary.profile_id})">Change department</button><button class="action" onclick="toggleSecretary(${secretary.user_id},${!secretary.is_active})">${secretary.is_active ? "Deactivate" : "Activate"}</button></div></section></div>`);
+  const pendingActions =
+    secretary.assignment_status === "pending"
+      ? `<button class="primary" onclick="decideSecretary(${secretary.profile_id},true)">Approve assignment</button><button class="action" onclick="decideSecretary(${secretary.profile_id},false)">Reject</button>`
+      : "";
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div class="secretary-modal-backdrop" id="secretary-modal" onclick="if(event.target===this)closeSecretaryDetails()"><section class="secretary-modal" role="dialog" aria-modal="true" aria-labelledby="secretary-modal-title"><div class="secretary-modal-heading"><div><p class="eyebrow">Department Secretary</p><h2 id="secretary-modal-title">${escapeHtml(secretary.name)}</h2></div><button class="secretary-modal-close" aria-label="Close" onclick="closeSecretaryDetails()">&times;</button></div><div class="secretary-modal-details"><p><b>Email</b><span>${escapeHtml(secretary.email)}</span></p><p><b>Contact</b><span>${escapeHtml(secretary.contact || "Not provided")}</span></p><p><b>Department</b><span>${escapeHtml(secretary.department || "Not assigned")}</span></p><p><b>Email verification</b><span>${secretary.is_verified ? "Verified" : "Unverified"}</span></p><p><b>Account status</b><span>${secretary.is_active ? "Active" : "Inactive"}</span></p><p><b>Assignment</b><span>${escapeHtml(formatStatus(secretary.assignment_status))}</span></p><p><b>Assigned date</b><span>${secretary.assigned_at ? new Date(secretary.assigned_at).toLocaleString() : "Not assigned"}</span></p><p><b>Pending requests</b><span>${secretary.pending_requests}</span></p></div><div class="secretary-modal-actions"><button class="action" onclick="viewSecretaryRequests(${secretary.profile_id})">Requests</button>${pendingActions}<button class="action" onclick="changeSecretaryDepartment(${secretary.profile_id})">Change department</button><button class="action" onclick="toggleSecretary(${secretary.user_id},${!secretary.is_active})">${secretary.is_active ? "Deactivate" : "Activate"}</button></div></section></div>`,
+  );
   document.addEventListener("keydown", secretaryModalEscape);
 }
 function secretaryModalEscape(event) {
