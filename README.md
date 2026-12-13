@@ -8,7 +8,7 @@ A beginner-friendly campus maintenance request management system using:
 - Email verification codes
 - Optional Google OAuth
 - Role-based access for Student, Department Secretary, Maintenance Secretary, and Maintenance Staff
-- Request tracking, assignments, notifications, photo uploads, reports (PDF/DOCX), and maintenance history
+- Request tracking, assignments, notifications, photo uploads, PDF reports, and maintenance history
 
 ## 1. Requirements
 
@@ -182,10 +182,9 @@ Notifications:
 Reports:
 - GET `/reports/summary`
 - GET `/reports/monthly.pdf?month=12&year=2026`
-- GET `/reports/monthly.docx?month=12&year=2026`
 
-The monthly PDF is rendered from a Jinja2 HTML template by Playwright; the editable DOCX is rendered from a Word template by docxtpl. Both outputs use the same prepared report data from `app/services/report_service.py`, including resolved requests completed in the selected month, formatted work descriptions, locations, and signature details. Install the Playwright Chromium browser once with the command above before generating PDFs.
-The PDF template uses Legal portrait sizing and embeds the EVSU letterhead and footer artwork.
+The monthly PDF is rendered from a Jinja2 HTML template by Playwright using the prepared report data from `app/services/report_service.py`, including resolved requests completed in the selected month, formatted work descriptions, locations, and signature details. Install the Playwright Chromium browser once with the command above before generating PDFs.
+The PDF template uses A4 portrait sizing and embeds the EVSU letterhead and footer artwork.
 
 ## 10. Workflow
 

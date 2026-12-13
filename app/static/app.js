@@ -1648,14 +1648,14 @@ async function reportsPage() {
       )
       .join(
         "",
-      )}</div><div class="detail-card"><h2>Monthly Accomplishment Report</h2><div class="toolbar report-controls"><select id="report-month">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === now.getMonth() + 1 ? "selected" : ""}>${new Date(2000, i, 1).toLocaleString("en", { month: "long" })}</option>`).join("")}</select><input id="report-year" type="number" value="${now.getFullYear()}"><div class="report-actions"><button class="primary" onclick="downloadReport('pdf')">Download PDF</button><button class="action" onclick="downloadReport('docx')">Download DOCX</button></div></div></div>`;
+      )}</div><div class="detail-card"><h2>Monthly Accomplishment Report</h2><div class="toolbar report-controls"><select id="report-month">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === now.getMonth() + 1 ? "selected" : ""}>${new Date(2000, i, 1).toLocaleString("en", { month: "long" })}</option>`).join("")}</select><input id="report-year" type="number" value="${now.getFullYear()}"><div class="report-actions"><button class="primary" onclick="downloadReport('pdf')">Download PDF</button></div></div></div>`;
 }
-async function downloadReport(type) {
+async function downloadReport() {
   try {
     const month = $("report-month").value,
       year = $("report-year").value;
     const response = await fetch(
-      `/reports/monthly.${type}?month=${month}&year=${year}`,
+      `/reports/monthly.pdf?month=${month}&year=${year}`,
       { headers: { Authorization: `Bearer ${token}` } },
     );
     if (!response.ok) {
@@ -1666,7 +1666,7 @@ async function downloadReport(type) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `evsu_report_${year}_${month}.${type}`;
+    a.download = `evsu_report_${year}_${month}.pdf`;
     a.click();
     URL.revokeObjectURL(url);
   } catch (e) {

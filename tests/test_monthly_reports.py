@@ -3,7 +3,6 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import HTTPException
-from docx import Document
 from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -15,7 +14,6 @@ from app.models.models import (
     MaintenanceStaffProfile,
     User,
 )
-from app.services.report_docx import build_monthly_docx
 from app.services.report_service import prepare_monthly_report
 
 
@@ -153,39 +151,6 @@ class MonthlyReportServiceTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as invalid_month:
             prepare_monthly_report(self.db, 13, 2026)
         self.assertEqual(invalid_month.exception.status_code, 400)
-
-    def test_docx_template_renders_all_entries_and_signatures(self):
-        for sequence in range(1, 15):
-            request = self._add_resolved_request(sequence)
-            request.description = f"  Broken fan {sequence}  "
-        self.db.commit()
-
-        report = prepare_monthly_report(
-            self.db,
-            12,
-            2026,
-            prepared_by_name="Report Preparer",
-        )
-        document = Document(build_monthly_docx(report))
-
-        self.assertEqual(len(document.tables[0].rows), 15)
-        document_text = "\n".join(
-            [paragraph.text for paragraph in document.paragraphs]
-            + [
-                cell.text
-                for table in document.tables
-                for row in table.rows
-                for cell in row.cells
-            ]
-        )
-        self.assertIn(
-            "Electrical: Broken fan 14. Location: IT Building.",
-            document_text,
-        )
-        self.assertIn("DEPARTMENT SECRETARY", document_text)
-        self.assertIn("Report Preparer", document_text)
-        self.assertIn("JUDE J. JABILLES", document_text)
-
 
 if __name__ == "__main__":
     unittest.main()

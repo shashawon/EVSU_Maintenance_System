@@ -12,4 +12,3 @@ authlib
 httpx
 Jinja2
 playwright
-docxtpl
