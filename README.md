@@ -68,7 +68,8 @@ uvicorn app.main:app --reload
 
 Open:
 
-- App: http://127.0.0.1:8000
+- Sign in and registration: http://127.0.0.1:8000
+- Authenticated app: http://127.0.0.1:8000/app
 - API documentation: http://127.0.0.1:8000/docs
 - Health check: http://127.0.0.1:8000/api/health
 
@@ -200,9 +201,12 @@ Policy and account pages:
 
 New manual and Google registrations must accept Privacy Notice version 1.0 and
 Terms version 1.0. Acceptance versions and timestamp are stored on the user
-record. Existing accounts are not prompted. Before production, replace the
-policy placeholders (effective dates, retention periods, DPO and support
-contacts) and obtain EVSU review.
+record. Accounts newly created by a Maintenance Secretary require both policy
+acceptances on first sign-in. Existing accounts are not prompted. The sign-in,
+application shell, legal pages, and password reset are separate documents;
+application sidebar destinations can be opened directly by URL. Before
+production, replace policy placeholders (effective dates, retention periods,
+DPO and support contacts) and obtain EVSU review.
 
 ## 10. Workflow
 
