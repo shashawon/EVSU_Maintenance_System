@@ -1566,4 +1566,12 @@ if (params.has("google_token")) {
   localStorage.setItem("evsu_token", token);
   history.replaceState({}, document.title, "/");
 }
+window.EvsuAuth.initialize({
+  api,
+  readableError,
+  showError,
+  loadApp,
+  getToken: () => token,
+  setToken: (value) => { token = value; },
+});
 if (token) loadApp();

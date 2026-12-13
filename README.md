@@ -44,15 +44,17 @@ starting the updated application:
 ```powershell
 psql -U postgres -d evsu_maintenance_db -f migrations/001_department_routing.sql
 psql -U postgres -d evsu_maintenance_db -f migrations/002_notification_management.sql
+psql -U postgres -d evsu_maintenance_db -f migrations/003_user_profile_settings.sql
+psql -U postgres -d evsu_maintenance_db -f migrations/004_policy_acceptance.sql
 ```
 
-Alternatively, open both migration files in pgAdmin and run them in order against
-`evsu_maintenance_db`. The migrations only add tables, nullable
-columns, foreign keys, and indexes. It preserves old text-based department and
-location values; it does not guess mappings for existing requests or secretary
-accounts. Configure those assignments in the admin screens after migration.
-Application startup also idempotently adds the notification request/deletion
-columns and ensures the request foreign key uses `ON DELETE CASCADE`.
+Alternatively, open migrations 001 through 004 in pgAdmin and run them in order
+against `evsu_maintenance_db`. The migrations add tables, columns, foreign keys,
+and indexes. They preserve old text-based department and location values; they
+do not guess mappings for existing requests or secretary accounts. Configure
+those assignments in the admin screens after migration. Application
+startup also idempotently adds the notification request/deletion columns and
+ensures the request foreign key uses `ON DELETE CASCADE`.
 
 New databases can be initialized with the existing startup table creation.
 `Base.metadata.create_all()` does not replace the migration for an existing
@@ -120,6 +122,9 @@ Students create their own accounts through Student Sign Up. They must verify the
 If SMTP is configured in `.env`, the four-digit code is sent by email. If SMTP is not configured, the code is printed in the terminal running Uvicorn. This is intended for local development only.
 
 Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, and SMTP_FROM for email delivery.
+Set `PUBLIC_BASE_URL` to the public application origin when deploying outside
+local development; verification emails link to the Privacy Notice and Terms,
+and password reset emails link to the reset page.
 
 ## 7. Google OAuth (optional)
 
@@ -151,6 +156,7 @@ Authentication:
 - POST `/auth/login`
 - POST `/auth/forgot-password`
 - POST `/auth/reset-password`
+- POST `/auth/google/complete-registration` (new Google accounts after policy acceptance)
 - GET `/auth/google`
 - GET `/auth/google/callback`
 
@@ -185,6 +191,18 @@ Reports:
 
 The monthly PDF is rendered from a Jinja2 HTML template by Playwright using the prepared report data from `app/services/report_service.py`, including resolved requests completed in the selected month, formatted work descriptions, locations, and signature details. Install the Playwright Chromium browser once with the command above before generating PDFs.
 The PDF template uses A4 portrait sizing and embeds the EVSU letterhead and footer artwork.
+
+Policy and account pages:
+- `/privacy-notice`
+- `/terms`
+- `/complete-registration` (new Google registrations only)
+- `/reset-password`
+
+New manual and Google registrations must accept Privacy Notice version 1.0 and
+Terms version 1.0. Acceptance versions and timestamp are stored on the user
+record. Existing accounts are not prompted. Before production, replace the
+policy placeholders (effective dates, retention periods, DPO and support
+contacts) and obtain EVSU review.
 
 ## 10. Workflow
 
