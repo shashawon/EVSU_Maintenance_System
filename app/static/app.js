@@ -8,6 +8,8 @@ let notificationFilter = "all";
 let undoBannerTimeout = null;
 let previousErrorFocus = null;
 const $ = (id) => document.getElementById(id);
+window.EvsuApi.configure(() => token);
+const { api, readableError } = window.EvsuApi;
 const formatStatus = (status = "") =>
   String(status)
     .replaceAll("_", " ")
@@ -18,43 +20,6 @@ const roleLabels = {
   maintenance_secretary: "Maintenance Secretary",
   maintenance_staff: "Maintenance Staff",
 };
-async function api(path, options = {}) {
-  const headers = options.headers || {};
-  if (token) headers.Authorization = `Bearer ${token}`;
-  if (
-    !(options.body instanceof FormData) &&
-    options.body &&
-    typeof options.body !== "string"
-  ) {
-    headers["Content-Type"] = "application/json";
-    options.body = JSON.stringify(options.body);
-  }
-  const response = await fetch(path, { ...options, headers });
-  const data = await response
-    .json()
-    .catch(() => ({ detail: "Unexpected server response" }));
-  if (!response.ok) throw new Error(readableError(data.detail));
-  return data;
-}
-function readableError(detail) {
-  if (Array.isArray(detail)) {
-    return detail
-      .map((item) => {
-        const field = Array.isArray(item.loc)
-          ? item.loc.slice(1).join(" → ")
-          : "";
-        return `${field ? `${field}: ` : ""}${item.msg || "Invalid value"}`;
-      })
-      .join("\n");
-  }
-  if (typeof detail === "string" && detail.trim()) return detail;
-  if (detail && typeof detail === "object") {
-    return (
-      detail.message || detail.msg || "The request could not be completed."
-    );
-  }
-  return "The request could not be completed.";
-}
 function showError(title, message) {
   const modal = $("error-modal");
   if (modal.classList.contains("hidden"))
@@ -126,93 +91,6 @@ function renderAvatar(element, user) {
     element.textContent = initials || "U";
   }
 }
-function showMessage(message) {
-  $("auth-message").textContent = message;
-}
-function activateTab(tab) {
-  document
-    .querySelectorAll(".tab")
-    .forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  document
-    .querySelectorAll(".tab-panel")
-    .forEach((p) => p.classList.add("hidden"));
-  $(`${tab}-form`).classList.remove("hidden");
-}
-document
-  .querySelectorAll(".tab")
-  .forEach((b) =>
-    b.addEventListener("click", () => activateTab(b.dataset.tab)),
-  );
-$("register-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const data = Object.fromEntries(new FormData(e.target));
-  data.privacy_policy_accepted = e.target.elements.privacy_policy_accepted.checked;
-  data.terms_accepted = e.target.elements.terms_accepted.checked;
-  try {
-    const r = await api("/auth/register", { method: "POST", body: data });
-    showMessage(r.message);
-    activateTab("verify");
-    $("verify-form").elements.email.value = data.email;
-  } catch (err) {
-    showError("Registration failed", err.message);
-  }
-});
-$("verify-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const data = Object.fromEntries(new FormData(e.target));
-  try {
-    const r = await api("/auth/verify", { method: "POST", body: data });
-    showMessage(r.message);
-    activateTab("login");
-  } catch (err) {
-    showError("Email verification failed", err.message);
-  }
-});
-$("login-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const form = new FormData(e.target);
-  const body = new URLSearchParams({
-    username: form.get("username"),
-    password: form.get("password"),
-  });
-  try {
-    const r = await fetch("/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body,
-    });
-    const data = await r
-      .json()
-      .catch(() => ({ detail: "Unexpected server response" }));
-    if (!r.ok) throw new Error(readableError(data.detail));
-    token = data.access_token;
-    localStorage.setItem("evsu_token", token);
-    await loadApp();
-  } catch (err) {
-    showError("Sign in failed", err.message);
-  }
-});
-$("forgot-button").addEventListener("click", async () => {
-  const email = $("login-form").elements.username.value;
-  if (!email) {
-    showMessage("Enter your email first.");
-    return;
-  }
-  try {
-    const r = await api("/auth/forgot-password", {
-      method: "POST",
-      body: { email },
-    });
-    location.href = `/reset-password?email=${encodeURIComponent(email)}&sent=1`;
-  } catch (err) {
-    showError("Password reset request failed", err.message);
-  }
-});
-$("logout-button").addEventListener("click", () => {
-  localStorage.removeItem("evsu_token");
-  token = null;
-  location.reload();
-});
 function setSidebarOpen(open) {
   $("app-sidebar").classList.toggle("open", open);
   $("sidebar-backdrop").classList.toggle("open", open);

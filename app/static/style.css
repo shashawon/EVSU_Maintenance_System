@@ -180,6 +180,21 @@ body {
   font-size: 13px;
   font-weight: 700;
 }
+#register-form .policy-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+#register-form .policy-consent input {
+  width: auto;
+  margin: 3px 0 0;
+  accent-color: var(--maroon);
+}
+#register-form .policy-consent a {
+  color: var(--maroon);
+}
 .form input,
 .form select,
 .form textarea,
