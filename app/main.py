@@ -94,6 +94,23 @@ def sync_user_profile_schema():
         ))
 
 @app.on_event("startup")
+def sync_policy_acceptance_schema():
+    with engine.begin() as connection:
+        connection.execute(text(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_policy_version VARCHAR(20)"
+        ))
+        connection.execute(text(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_version VARCHAR(20)"
+        ))
+        connection.execute(text(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS policies_accepted_at TIMESTAMPTZ"
+        ))
+        connection.execute(text(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+            "policy_acceptance_required BOOLEAN NOT NULL DEFAULT FALSE"
+        ))
+
+@app.on_event("startup")
 def bootstrap_maintenance_secretary():
     email = os.getenv("BOOTSTRAP_ADMIN_EMAIL")
     password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD")
@@ -154,22 +171,22 @@ def application_page(page: str):
 @app.get("/privacy-notice")
 def privacy_notice_page():
     from fastapi.responses import FileResponse
-    return FileResponse("app/static/privacy-notice.html")
+    return FileResponse("app/static/pages/privacy-notice.html")
 
 @app.get("/terms")
 def terms_page():
     from fastapi.responses import FileResponse
-    return FileResponse("app/static/terms.html")
+    return FileResponse("app/static/pages/terms.html")
 
 @app.get("/complete-registration")
 def complete_registration_page():
     from fastapi.responses import FileResponse
-    return FileResponse("app/static/complete-registration.html")
+    return FileResponse("app/static/pages/complete-registration.html")
 
 @app.get("/reset-password")
 def reset_password_page():
     from fastapi.responses import FileResponse
-    return FileResponse("app/static/reset-password.html")
+    return FileResponse("app/static/pages/reset-password.html")
 
 @app.get("/api/health")
 def health():

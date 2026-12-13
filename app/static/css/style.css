@@ -75,7 +75,7 @@ body {
   color: white;
   background:
     linear-gradient(120deg, rgba(75, 20, 36, 0.72), rgba(125, 48, 68, 0.52)),
-    url("/static/EVSU_background.png") center/cover no-repeat;
+    url("/static/assets/EVSU_background.png") center/cover no-repeat;
   display: flex;
   flex-direction: column;
   justify-content: center;

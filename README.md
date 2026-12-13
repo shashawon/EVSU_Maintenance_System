@@ -52,9 +52,11 @@ Alternatively, open migrations 001 through 004 in pgAdmin and run them in order
 against `evsu_maintenance_db`. The migrations add tables, columns, foreign keys,
 and indexes. They preserve old text-based department and location values; they
 do not guess mappings for existing requests or secretary accounts. Configure
-those assignments in the admin screens after migration. Application
-startup also idempotently adds the notification request/deletion columns and
-ensures the request foreign key uses `ON DELETE CASCADE`.
+those assignments in the admin screens after migration. Application startup
+also idempotently adds the profile and policy-acceptance columns, the
+notification request/deletion columns, and ensures the request foreign key
+uses `ON DELETE CASCADE`. Explicit migrations remain the recommended schema
+upgrade path for deployments.
 
 New databases can be initialized with the existing startup table creation.
 `Base.metadata.create_all()` does not replace the migration for an existing

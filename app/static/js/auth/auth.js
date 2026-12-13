@@ -1,4 +1,4 @@
-import { api, readableError } from "./api-client.js";
+import { api, readableError } from "../shared/api-client.js";
 
 const $ = (id) => document.getElementById(id);
 

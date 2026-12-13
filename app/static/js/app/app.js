@@ -1,4 +1,4 @@
-import { api, configure, readableError } from "./api-client.js";
+import { api, configure, readableError } from "../shared/api-client.js";
 
 let token = localStorage.getItem("evsu_token");
 let currentUser = null;
