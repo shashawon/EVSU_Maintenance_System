@@ -203,7 +203,7 @@ $("forgot-button").addEventListener("click", async () => {
       method: "POST",
       body: { email },
     });
-    showMessage(r.message + " Open the reset-password page to enter your code.");
+    location.href = `/reset-password?email=${encodeURIComponent(email)}&sent=1`;
   } catch (err) {
     showError("Password reset request failed", err.message);
   }

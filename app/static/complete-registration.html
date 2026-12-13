@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Complete Registration | EVSU Maintenance System</title><link rel="stylesheet" href="/static/policy-pages.css"></head>
+<body>
+  <header class="policy-header"><img src="/static/evsu-logo.png" alt="EVSU seal"><strong>EVSU Maintenance System</strong><a href="/">Sign in</a></header>
+  <main class="policy-wrap">
+    <p class="policy-kicker">GOOGLE SIGN-UP</p><h1>Complete your registration</h1>
+    <p class="policy-meta">Review and accept both policies to create your account.</p>
+    <article class="policy-card">
+      <form id="google-registration-form" class="policy-form">
+        <label class="checkline"><input type="checkbox" name="privacy_policy_accepted" required><span>I have read and understood the <a href="/privacy-notice" target="_blank" rel="noopener">Privacy Notice</a>.</span></label>
+        <label class="checkline"><input type="checkbox" name="terms_accepted" required><span>I agree to the <a href="/terms" target="_blank" rel="noopener">Terms and Conditions</a>.</span></label>
+        <p id="google-registration-status" class="policy-status" role="status" aria-live="polite"></p>
+        <button class="policy-button primary" type="submit">Accept and create account</button>
+      </form>
+    </article>
+  </main>
+  <script src="/static/complete-registration.js"></script>
+</body></html>
