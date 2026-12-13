@@ -195,6 +195,24 @@ body {
 #register-form .policy-consent a {
   color: var(--maroon);
 }
+.login-policy-consent {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbf7f7;
+}
+.login-policy-consent p { margin: 0; color: var(--muted); font-size: 13px; }
+.login-policy-consent .policy-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.login-policy-consent input { width: auto; margin: 3px 0 0; accent-color: var(--maroon); }
+.login-policy-consent a { color: var(--maroon); }
 .form input,
 .form select,
 .form textarea,

@@ -257,7 +257,7 @@ def create_role_account(data: StaffCreate, db: Session = Depends(get_db),
         raise HTTPException(400, "Email already exists")
     user = User(first_name=data.first_name, last_name=data.last_name, email=email,
                 password_hash=hash_password(data.password), role=data.role,
-                is_verified=True, is_active=True)
+                is_verified=True, is_active=True, policy_acceptance_required=True)
     db.add(user)
     db.flush()
     staff_profile = None

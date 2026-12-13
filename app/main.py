@@ -133,6 +133,24 @@ def home():
     from fastapi.responses import FileResponse
     return FileResponse("app/static/index.html")
 
+@app.get("/app")
+def application_home():
+    from fastapi.responses import FileResponse
+    return FileResponse("app/static/app.html")
+
+@app.get("/app/{page}")
+def application_page(page: str):
+    allowed_pages = {
+        "dashboard", "requests", "history", "notifications", "profile", "users",
+        "department-assignment", "department-secretaries", "departments", "locations",
+        "triage-queue", "reports",
+    }
+    if page not in allowed_pages:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Page not found")
+    from fastapi.responses import FileResponse
+    return FileResponse("app/static/app.html")
+
 @app.get("/privacy-notice")
 def privacy_notice_page():
     from fastapi.responses import FileResponse

@@ -1,7 +1,7 @@
 import os, secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, Field
@@ -130,7 +130,12 @@ def resend(data: ResendInput, db: Session = Depends(get_db)):
     return {"message": "A new code has been sent"}
 
 @router.post("/login")
-def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+def login(
+    form: OAuth2PasswordRequestForm = Depends(),
+    privacy_policy_accepted: bool = Form(False),
+    terms_accepted: bool = Form(False),
+    db: Session = Depends(get_db),
+):
     email = form.username.lower()
     user = db.query(User).filter_by(email=email).first()
     if not user or not user.password_hash or not verify_password(form.password, user.password_hash):
@@ -139,6 +144,14 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
         raise HTTPException(403, "Please verify your email before signing in")
     if not user.is_active:
         raise HTTPException(403, "Your account is inactive")
+    if user.policy_acceptance_required:
+        if not privacy_policy_accepted or not terms_accepted:
+            raise HTTPException(428, "Review and accept both policies to continue signing in")
+        user.privacy_policy_version = PRIVACY_POLICY_VERSION
+        user.terms_version = TERMS_VERSION
+        user.policies_accepted_at = datetime.now(timezone.utc)
+        user.policy_acceptance_required = False
+        db.commit()
     return {"access_token": create_access_token(user), "token_type": "bearer",
             "user": {"id": user.id, "name": f"{user.first_name} {user.last_name}",
                      "email": user.email, "role": user.role}}
@@ -192,7 +205,7 @@ async def google_callback(request: Request, db: Session = Depends(get_db)):
     if not user.is_active or not user.is_verified:
         raise HTTPException(403, "Account is not active or verified")
     jwt_token = create_access_token(user)
-    return RedirectResponse(f"/?google_token={jwt_token}")
+    return RedirectResponse(f"/app?google_token={jwt_token}")
 
 @router.post("/google/complete-registration")
 def complete_google_registration(

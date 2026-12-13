@@ -17,7 +17,7 @@ registrationForm.addEventListener("submit", async (event) => {
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.detail || "Registration could not be completed.");
     localStorage.setItem("evsu_token", result.access_token);
-    location.replace("/");
+    location.replace("/app");
   } catch (error) {
     registrationStatus.textContent = error.message;
   }

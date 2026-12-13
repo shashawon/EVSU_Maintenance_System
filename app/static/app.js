@@ -1,3 +1,5 @@
+import { api, configure, readableError } from "./api-client.js";
+
 let token = localStorage.getItem("evsu_token");
 let currentUser = null;
 let currentRequests = [];
@@ -8,8 +10,7 @@ let notificationFilter = "all";
 let undoBannerTimeout = null;
 let previousErrorFocus = null;
 const $ = (id) => document.getElementById(id);
-window.EvsuApi.configure(() => token);
-const { api, readableError } = window.EvsuApi;
+configure(() => token);
 const formatStatus = (status = "") =>
   String(status)
     .replaceAll("_", " ")
@@ -111,11 +112,14 @@ window.addEventListener("resize", () => {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") setSidebarOpen(false);
 });
+$("logout-button").addEventListener("click", () => {
+  localStorage.removeItem("evsu_token");
+  token = null;
+  location.replace("/");
+});
 async function loadApp() {
   try {
     currentUser = await api("/users/me");
-    $("auth-view").classList.add("hidden");
-    $("app-view").classList.remove("hidden");
     $("sidebar-toggle").classList.remove("hidden");
     $("side-name").textContent = currentUser.name;
     renderAvatar($("avatar"), currentUser);
@@ -144,16 +148,16 @@ async function loadApp() {
     ) {
       await showPage("Department Assignment");
     } else {
-      await showPage("Dashboard");
+      const requestedSlug = location.pathname.split("/").filter(Boolean).at(-1);
+      const requestedPage = [...document.querySelectorAll(".nav-btn")]
+        .find((button) => button.dataset.page.toLowerCase().replaceAll(" ", "-") === requestedSlug)
+        ?.dataset.page || "Dashboard";
+      await showPage(requestedPage);
     }
   } catch (e) {
     localStorage.removeItem("evsu_token");
     token = null;
-    $("auth-view").classList.remove("hidden");
-    $("app-view").classList.add("hidden");
-    $("sidebar-toggle").classList.add("hidden");
-    setSidebarOpen(false);
-    showError("Unable to load your account", e.message);
+    location.replace("/");
   }
 }
 function buildNavigation() {
@@ -185,7 +189,7 @@ function buildNavigation() {
     } else {
       b.textContent = name;
     }
-    b.onclick = () => showPage(name);
+    b.onclick = () => location.assign(`/app/${name.toLowerCase().replaceAll(" ", "-")}`);
     nav.appendChild(b);
   });
   if (currentUser.role === "department_secretary") {
@@ -193,7 +197,7 @@ function buildNavigation() {
     b.className = "nav-btn";
     b.dataset.page = "Department Assignment";
     b.textContent = "Department Assignment";
-    b.onclick = () => showPage("Department Assignment");
+    b.onclick = () => location.assign("/app/department-assignment");
     nav.appendChild(b);
   }
   if (currentUser.role === "maintenance_secretary") {
@@ -209,7 +213,7 @@ function buildNavigation() {
       b.className = "nav-btn";
       b.dataset.page = name;
       b.textContent = name;
-      b.onclick = () => showPage(name);
+      b.onclick = () => location.assign(`/app/${name.toLowerCase().replaceAll(" ", "-")}`);
       nav.appendChild(b);
     });
   }
@@ -1348,6 +1352,21 @@ async function toggleDepartment(id, active) {
     showError("Unable to update department", err.message);
   }
 }
+async function editDepartment(id) {
+  const departments = await api("/departments?include_inactive=true");
+  const department = departments.find((item) => item.id === id);
+  if (!department) return;
+  const name = prompt("Department name:", department.name);
+  if (name === null) return;
+  const description = prompt("Department description:", department.description || "");
+  if (description === null) return;
+  try {
+    await api(`/departments/${id}`, { method: "PATCH", body: { name, description } });
+    departmentsPage();
+  } catch (err) {
+    showError("Unable to update department", err.message);
+  }
+}
 async function locationsPage() {
   const [locations, departments] = await Promise.all([
     api("/locations?include_inactive=true"),
@@ -1412,6 +1431,34 @@ async function toggleLocation(id, active) {
     await api(`/locations/${id}`, {
       method: "PATCH",
       body: { is_active: active },
+    });
+    locationsPage();
+  } catch (err) {
+    showError("Unable to update location", err.message);
+  }
+}
+async function editLocation(id) {
+  const [locations, departments] = await Promise.all([
+    api("/locations?include_inactive=true"),
+    api("/departments?include_inactive=true"),
+  ]);
+  const location = locations.find((item) => item.id === id);
+  if (!location) return;
+  const name = prompt("Location name:", location.name);
+  if (name === null) return;
+  const building = prompt("Building name:", location.building_name || "");
+  if (building === null) return;
+  const departmentId = prompt(
+    `Responsible department ID (blank for unmapped):\n${departments.map((item) => `${item.id}: ${item.name}`).join("\n")}`,
+    location.department_id || "",
+  );
+  if (departmentId === null) return;
+  const description = prompt("Location description:", location.description || "");
+  if (description === null) return;
+  try {
+    await api(`/locations/${id}`, {
+      method: "PATCH",
+      body: { name, building_name: building, department_id: departmentId ? Number(departmentId) : null, description },
     });
     locationsPage();
   } catch (err) {
@@ -1560,18 +1607,18 @@ function escapeHtml(value) {
       ],
   );
 }
+Object.assign(window, {
+  showPage, viewRequest, cancelRequest, unassignStaff, decision, verifyDone,
+  staffStatus, editDepartment, toggleDepartment, editLocation, toggleLocation,
+  secretaryDetails, decideSecretary, closeSecretaryDetails,
+  viewSecretaryRequests, changeSecretaryDepartment, toggleSecretary,
+  departmentSecretariesPage, downloadReport,
+});
 const params = new URLSearchParams(location.search);
 if (params.has("google_token")) {
   token = params.get("google_token");
   localStorage.setItem("evsu_token", token);
-  history.replaceState({}, document.title, "/");
+  history.replaceState({}, document.title, "/app");
 }
-window.EvsuAuth.initialize({
-  api,
-  readableError,
-  showError,
-  loadApp,
-  getToken: () => token,
-  setToken: (value) => { token = value; },
-});
 if (token) loadApp();
+else location.replace("/");
