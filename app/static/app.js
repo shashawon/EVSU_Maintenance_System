@@ -146,6 +146,8 @@ document
 $("register-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const data = Object.fromEntries(new FormData(e.target));
+  data.privacy_policy_accepted = e.target.elements.privacy_policy_accepted.checked;
+  data.terms_accepted = e.target.elements.terms_accepted.checked;
   try {
     const r = await api("/auth/register", { method: "POST", body: data });
     showMessage(r.message);
@@ -201,9 +203,7 @@ $("forgot-button").addEventListener("click", async () => {
       method: "POST",
       body: { email },
     });
-    showMessage(
-      r.message + " Use the reset endpoint in /docs to complete the reset.",
-    );
+    showMessage(r.message + " Open the reset-password page to enter your code.");
   } catch (err) {
     showError("Password reset request failed", err.message);
   }

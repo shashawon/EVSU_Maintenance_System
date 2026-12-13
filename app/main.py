@@ -133,6 +133,26 @@ def home():
     from fastapi.responses import FileResponse
     return FileResponse("app/static/index.html")
 
+@app.get("/privacy-notice")
+def privacy_notice_page():
+    from fastapi.responses import FileResponse
+    return FileResponse("app/static/privacy-notice.html")
+
+@app.get("/terms")
+def terms_page():
+    from fastapi.responses import FileResponse
+    return FileResponse("app/static/terms.html")
+
+@app.get("/complete-registration")
+def complete_registration_page():
+    from fastapi.responses import FileResponse
+    return FileResponse("app/static/complete-registration.html")
+
+@app.get("/reset-password")
+def reset_password_page():
+    from fastapi.responses import FileResponse
+    return FileResponse("app/static/reset-password.html")
+
 @app.get("/api/health")
 def health():
     return {"status": "success", "application": "EVSU Maintenance System"}

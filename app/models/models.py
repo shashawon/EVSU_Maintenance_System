@@ -19,6 +19,9 @@ class User(Base):
     is_verified = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    privacy_policy_version = Column(String(20), nullable=True)
+    terms_version = Column(String(20), nullable=True)
+    policies_accepted_at = Column(DateTime(timezone=True), nullable=True)
 
     student_profile = relationship("StudentProfile", back_populates="user", uselist=False, cascade="all, delete-orphan")
     department_profile = relationship("DepartmentSecretaryProfile", back_populates="user", uselist=False, cascade="all, delete-orphan")

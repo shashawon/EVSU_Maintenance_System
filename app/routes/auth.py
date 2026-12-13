@@ -1,5 +1,6 @@
 import os, secrets
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
@@ -13,6 +14,8 @@ from app.security import hash_password, verify_password, valid_evsu_email, creat
 from app.services.notifications import send_email
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+PRIVACY_POLICY_VERSION = "1.0"
+TERMS_VERSION = "1.0"
 oauth = OAuth()
 if os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"):
     oauth.register(
@@ -30,6 +33,12 @@ class RegisterInput(BaseModel):
     student_number: str | None = None
     course: str | None = None
     year_level: str | None = None
+    privacy_policy_accepted: bool
+    terms_accepted: bool
+
+class GoogleRegistrationAcceptance(BaseModel):
+    privacy_policy_accepted: bool
+    terms_accepted: bool
 
 class VerifyInput(BaseModel):
     email: EmailStr
@@ -54,11 +63,28 @@ def issue_code(db, email, purpose):
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=10)
     ))
     db.commit()
-    send_email(email, "EVSU Maintenance System verification code",
-               f"Your verification code is {code}. It expires in 10 minutes.")
+    base_url = os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+    if purpose == "signup":
+        body = (
+            f"Your verification code is {code}. It expires in 10 minutes.\n\n"
+            "Please review the EVSU Maintenance System policies:\n"
+            f"Privacy Notice: {base_url}/privacy-notice\n"
+            f"Terms and Conditions: {base_url}/terms"
+        )
+        subject = "EVSU Maintenance System email verification"
+    else:
+        body = (
+            f"Your password reset code is {code}. It expires in 10 minutes.\n\n"
+            "Complete the reset here:\n"
+            f"{base_url}/reset-password?email={quote(email)}"
+        )
+        subject = "EVSU Maintenance System password reset"
+    send_email(email, subject, body)
 
 @router.post("/register")
 def register(data: RegisterInput, db: Session = Depends(get_db)):
+    if not data.privacy_policy_accepted or not data.terms_accepted:
+        raise HTTPException(400, "Accept the Privacy Notice and Terms and Conditions to create an account")
     email = str(data.email).lower()
     if not valid_evsu_email(email):
         raise HTTPException(400, "Use firstname.lastname@evsu.edu.ph")
@@ -66,7 +92,10 @@ def register(data: RegisterInput, db: Session = Depends(get_db)):
         raise HTTPException(400, "Email is already registered")
     user = User(first_name=data.first_name.strip(), last_name=data.last_name.strip(),
                 email=email, password_hash=hash_password(data.password),
-                role="student", is_verified=False, is_active=True)
+                role="student", is_verified=False, is_active=True,
+                privacy_policy_version=PRIVACY_POLICY_VERSION,
+                terms_version=TERMS_VERSION,
+                policies_accepted_at=datetime.now(timezone.utc))
     db.add(user)
     db.flush()
     db.add(StudentProfile(user_id=user.id, student_number=data.student_number,
@@ -154,14 +183,44 @@ async def google_callback(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(403, "Use a verified firstname.lastname@evsu.edu.ph Google account")
     user = db.query(User).filter_by(email=email).first()
     if not user:
-        user = User(first_name=info.get("given_name", "EVSU"),
-                    last_name=info.get("family_name", "User"), email=email,
-                    role="student", is_verified=True, is_active=True)
-        db.add(user)
-        db.flush()
-        db.add(StudentProfile(user_id=user.id))
-        db.commit()
+        request.session["pending_google_registration"] = {
+            "email": email,
+            "first_name": info.get("given_name") or "EVSU",
+            "last_name": info.get("family_name") or "User",
+        }
+        return RedirectResponse("/complete-registration", status_code=303)
     if not user.is_active or not user.is_verified:
         raise HTTPException(403, "Account is not active or verified")
     jwt_token = create_access_token(user)
     return RedirectResponse(f"/?google_token={jwt_token}")
+
+@router.post("/google/complete-registration")
+def complete_google_registration(
+    data: GoogleRegistrationAcceptance,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    pending = request.session.get("pending_google_registration")
+    if not pending:
+        raise HTTPException(400, "Google registration has expired. Please start again.")
+    if not data.privacy_policy_accepted or not data.terms_accepted:
+        raise HTTPException(400, "Accept the Privacy Notice and Terms and Conditions to create an account")
+    email = pending["email"]
+    if db.query(User).filter_by(email=email).first():
+        request.session.pop("pending_google_registration", None)
+        raise HTTPException(409, "An account with this email already exists. Please sign in.")
+    user = User(
+        first_name=pending["first_name"], last_name=pending["last_name"], email=email,
+        role="student", is_verified=True, is_active=True,
+        privacy_policy_version=PRIVACY_POLICY_VERSION,
+        terms_version=TERMS_VERSION,
+        policies_accepted_at=datetime.now(timezone.utc),
+    )
+    db.add(user)
+    db.flush()
+    db.add(StudentProfile(user_id=user.id))
+    db.commit()
+    request.session.pop("pending_google_registration", None)
+    return {"access_token": create_access_token(user), "token_type": "bearer",
+            "user": {"id": user.id, "name": f"{user.first_name} {user.last_name}",
+                     "email": user.email, "role": user.role}}
