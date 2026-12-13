@@ -1,8 +1,10 @@
 import unittest
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import HTTPException
 from docx import Document
+from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -15,6 +17,9 @@ from app.models.models import (
 )
 from app.services.report_docx import build_monthly_docx
 from app.services.report_service import prepare_monthly_report
+
+
+REPORT_TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "app" / "templates"
 
 
 class MonthlyReportServiceTests(unittest.TestCase):
@@ -121,6 +126,21 @@ class MonthlyReportServiceTests(unittest.TestCase):
 
         self.assertEqual(entry["requestor_signature"], "")
         self.assertNotIn("Jordan", str(entry))
+
+    def test_pdf_template_uses_report_heading_and_blank_signature_cell(self):
+        self._add_resolved_request(1)
+        self.db.commit()
+        report = prepare_monthly_report(self.db, 12, 2026)
+        template = Environment(
+            loader=FileSystemLoader(REPORT_TEMPLATE_DIR)
+        ).get_template("monthly_accomplishment_report.html")
+
+        html = template.render(report=report)
+
+        self.assertIn("MONTHLY ACCOMPLISHMENT REPORT", html)
+        self.assertIn("Maintenance and Engineering Services Office", html)
+        self.assertIn("<td></td>", html)
+        self.assertNotIn("<td>DEPARTMENT SECRETARY</td>", html)
 
     def test_paginates_prepared_entries_and_validates_month(self):
         for sequence in range(1, 15):
