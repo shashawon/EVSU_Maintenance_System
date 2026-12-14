@@ -1,35 +1,176 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sign in | EVSU Maintenance System</title><link rel="stylesheet" href="/static/css/style.css">
-</head>
-<body>
-  <header class="topbar"><div class="brand"><img class="seal" src="/static/assets/evsu-logo.png" alt="Eastern Visayas State University logo"><span>EVSU Maintenance System</span></div></header>
-  <main class="container">
-    <section id="auth-view" class="auth-grid">
-      <div class="hero"><p class="eyebrow">EASTERN VISAYAS STATE UNIVERSITY – ORMOC SATELLITE CAMPUS</p><h1>Campus Maintenance<br>Request System</h1><p>Report campus maintenance concerns, monitor progress, and keep our facilities in good condition.</p></div>
-      <div class="panel">
-        <div class="tabs"><button class="tab active" data-tab="login" type="button">Sign In</button><button class="tab" data-tab="register" type="button">Student Sign Up</button><button class="tab" data-tab="verify" type="button">Verify Email</button></div>
-        <form id="login-form" class="form tab-panel">
-          <h2>Welcome back</h2>
-          <label>EVSU Email<input name="username" type="email" placeholder="firstname.lastname@evsu.edu.ph" required></label>
-          <label>Password<input name="password" type="password" required></label>
-          <div id="login-policy-consent" class="login-policy-consent hidden" aria-live="polite"><p>Review and accept both policies to continue with this newly created account.</p><label class="policy-consent"><input type="checkbox" name="privacy_policy_accepted"> I have read and understood the <a href="/privacy-notice" target="_blank" rel="noopener">Privacy Notice</a>.</label><label class="policy-consent"><input type="checkbox" name="terms_accepted"> I agree to the <a href="/terms" target="_blank" rel="noopener">Terms and Conditions</a>.</label></div>
-          <button class="primary">Sign In</button><button type="button" class="link-button" id="forgot-button">Forgot password?</button><a class="google" href="/auth/google">Continue with Google</a>
-        </form>
-        <form id="register-form" class="form tab-panel hidden">
-          <h2>Create student account</h2><div class="two"><label>First name<input name="first_name" required></label><label>Last name<input name="last_name" required></label></div>
-          <label>EVSU Email<input name="email" type="email" placeholder="firstname.lastname@evsu.edu.ph" required></label><label>Password<input name="password" type="password" minlength="8" required></label>
-          <div class="two"><label>Student number<input name="student_number"></label><label>Course<input name="course" placeholder="e.g BSIT"></label></div><label>Year level<input name="year_level" placeholder="Year Level"></label>
-          <label class="policy-consent"><input type="checkbox" name="privacy_policy_accepted" required> I have read and understood the <a href="/privacy-notice" target="_blank" rel="noopener">Privacy Notice</a>.</label>
-          <label class="policy-consent"><input type="checkbox" name="terms_accepted" required> I agree to the <a href="/terms" target="_blank" rel="noopener">Terms and Conditions</a>.</label><button class="primary">Create Account</button>
-        </form>
-        <form id="verify-form" class="form tab-panel hidden"><h2>Email verification</h2><label>EVSU Email<input name="email" type="email" required></label><label>Four-digit code<input name="code" inputmode="numeric" maxlength="4" required></label><button class="primary">Verify Account</button></form>
-        <p id="auth-message" class="message" role="status" aria-live="polite"></p>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sign in | EVSU Maintenance System</title>
+    <link rel="stylesheet" href="/static/css/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <img
+          class="seal"
+          src="/static/assets/evsu-logo.png"
+          alt="Eastern Visayas State University logo"
+        /><span>EVSU Maintenance System</span>
       </div>
-    </section>
-  </main>
-  <div id="error-modal" class="error-modal-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="error-title" aria-describedby="error-message"><section class="error-modal" tabindex="-1"><div class="error-modal-heading"><h2 id="error-title">Something went wrong</h2><button id="error-close" class="error-modal-close" type="button" aria-label="Close error message">&times;</button></div><p id="error-message"></p><div class="error-modal-actions"><button id="error-ok" class="primary" type="button">OK</button></div></section></div>
-  <script type="module" src="/static/js/auth/auth-page.js"></script>
-</body></html>
+    </header>
+    <main class="container">
+      <section id="auth-view" class="auth-grid">
+        <div class="hero">
+          <p class="eyebrow">
+            EASTERN VISAYAS STATE UNIVERSITY – ORMOC SATELLITE CAMPUS
+          </p>
+          <h1>Campus Maintenance<br />Request System</h1>
+          <p>
+            Report campus maintenance concerns, monitor progress, and keep our
+            facilities in good condition.
+          </p>
+        </div>
+        <div class="panel">
+          <div class="tabs">
+            <button class="tab active" data-tab="login" type="button">
+              Sign In</button
+            ><button class="tab" data-tab="register" type="button">
+              Student Sign Up</button
+            ><button class="tab" data-tab="verify" type="button">
+              Verify Email
+            </button>
+          </div>
+          <form id="login-form" class="form tab-panel">
+            <h2>Welcome back</h2>
+            <label
+              >EVSU Email<input
+                name="username"
+                type="email"
+                placeholder="firstname.lastname@evsu.edu.ph"
+                required
+            /></label>
+            <label
+              >Password<input name="password" type="password" required
+            /></label>
+            <div
+              id="login-policy-consent"
+              class="login-policy-consent hidden"
+              aria-live="polite"
+            >
+              <p>
+                Review and accept both policies to continue with this newly
+                created account.
+              </p>
+              <label class="policy-consent"
+                ><input type="checkbox" name="privacy_policy_accepted" /> I have
+                read and understood the
+                <a href="/privacy-notice" target="_blank" rel="noopener"
+                  >Privacy Notice</a
+                >.</label
+              ><label class="policy-consent"
+                ><input type="checkbox" name="terms_accepted" /> I agree to the
+                <a href="/terms" target="_blank" rel="noopener"
+                  >Terms and Conditions</a
+                >.</label
+              >
+            </div>
+            <button class="primary">Sign In</button
+            ><button type="button" class="link-button" id="forgot-button">
+              Forgot password?</button
+            ><a class="google" href="/auth/google">Continue with Google</a>
+          </form>
+          <form id="register-form" class="form tab-panel hidden">
+            <h2>Create student account</h2>
+            <div class="two">
+              <label>First name<input name="first_name" required /></label
+              ><label>Last name<input name="last_name" required /></label>
+            </div>
+            <label
+              >EVSU Email<input
+                name="email"
+                type="email"
+                placeholder="firstname.lastname@evsu.edu.ph"
+                required /></label
+            ><label
+              >Password<input
+                name="password"
+                type="password"
+                minlength="8"
+                required
+            /></label>
+            <div class="two">
+              <label>Student number<input name="student_number" /></label
+              ><label
+                >Course<input name="course" placeholder="e.g BSIT"
+              /></label>
+            </div>
+            <label>Year level<select name="year_level" required>
+                <option value="" disabled selected>Select Year Level</option>
+                <option value="1st Year">1st Year</option>
+                <option value="2nd Year">2nd Year</option>
+                <option value="3rd Year">3rd Year</option>
+                <option value="4th Year">4th Year</option>
+              </select>
+            </label>
+            <label class="policy-consent"
+              ><input type="checkbox" name="privacy_policy_accepted" required />
+              I have read and understood the
+              <a href="/privacy-notice" target="_blank" rel="noopener"
+                >Privacy Notice</a
+              >.</label
+            >
+            <label class="policy-consent"
+              ><input type="checkbox" name="terms_accepted" required /> I agree
+              to the
+              <a href="/terms" target="_blank" rel="noopener"
+                >Terms and Conditions</a
+              >.</label
+            ><button class="primary">Create Account</button>
+          </form>
+          <form id="verify-form" class="form tab-panel hidden">
+            <h2>Email verification</h2>
+            <label>EVSU Email<input name="email" type="email" required /></label
+            ><label
+              >Four-digit code<input
+                name="code"
+                inputmode="numeric"
+                maxlength="4"
+                required /></label
+            ><button class="primary">Verify Account</button>
+          </form>
+          <p
+            id="auth-message"
+            class="message"
+            role="status"
+            aria-live="polite"
+          ></p>
+        </div>
+      </section>
+    </main>
+    <div
+      id="error-modal"
+      class="error-modal-backdrop hidden"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="error-title"
+      aria-describedby="error-message"
+    >
+      <section class="error-modal" tabindex="-1">
+        <div class="error-modal-heading">
+          <h2 id="error-title">Something went wrong</h2>
+          <button
+            id="error-close"
+            class="error-modal-close"
+            type="button"
+            aria-label="Close error message"
+          >
+            &times;
+          </button>
+        </div>
+        <p id="error-message"></p>
+        <div class="error-modal-actions">
+          <button id="error-ok" class="primary" type="button">OK</button>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="/static/js/auth/auth-page.js"></script>
+  </body>
+</html>
