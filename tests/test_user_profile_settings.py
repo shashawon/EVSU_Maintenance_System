@@ -15,11 +15,13 @@ from sqlalchemy.orm import sessionmaker
 from app.database import Base
 from app.models.models import (
     AuditLog,
+    Department,
     DepartmentSecretaryProfile,
     MaintenanceAssignment,
     MaintenanceRequest,
     MaintenanceStaffProfile,
     RequestStatusHistory,
+    StudentProfile,
     User,
 )
 from app.routes import users
@@ -45,6 +47,26 @@ class UserProfileSettingsTests(unittest.TestCase):
     def tearDown(self):
         self.db.close()
         self.engine.dispose()
+
+    def test_student_profile_reports_department_confirmation_state(self):
+        missing_profile = users.me(self.user, self.db)
+        self.assertFalse(missing_profile["profile"]["is_department_confirmed"])
+
+        department = Department(name="Computer Studies", is_active=True)
+        profile = StudentProfile(user_id=self.user.id)
+        self.db.add_all((department, profile))
+        self.db.commit()
+
+        unconfirmed = users.me(self.user, self.db)
+        self.assertFalse(unconfirmed["profile"]["is_department_confirmed"])
+        self.assertNotIn("academic_department_id", unconfirmed["profile"])
+
+        profile.academic_department_id = department.id
+        self.db.commit()
+
+        confirmed = users.me(self.user, self.db)
+        self.assertTrue(confirmed["profile"]["is_department_confirmed"])
+        self.assertEqual(confirmed["profile"]["department_name"], department.name)
 
     def test_change_password_checks_old_password_and_saves_new_hash(self):
         with self.assertRaises(HTTPException) as error:

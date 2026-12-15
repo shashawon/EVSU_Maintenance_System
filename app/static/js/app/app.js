@@ -379,7 +379,7 @@ function renderRequestTable(rows) {
 function requestForm() {
   if (
     currentUser.role === "student" &&
-    !currentUser.profile?.academic_department_id
+    currentUser.profile?.is_department_confirmed !== true
   ) {
     confirmStudentDepartment();
     return;

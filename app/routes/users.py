@@ -66,6 +66,10 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
                 if profile.academic_department
                 else "Not assigned"
             )
+    if user.role == "student":
+        profile_data["is_department_confirmed"] = bool(
+            profile and profile.academic_department_id is not None
+        )
     return {
     "id": user.id,
     "first_name": user.first_name,
