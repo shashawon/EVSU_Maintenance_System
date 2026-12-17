@@ -182,15 +182,22 @@ body {
 }
 #register-form .policy-consent {
   display: flex;
+  width: 100%;
+  min-width: 0;
   align-items: flex-start;
-  gap: 9px;
+  gap: 10px;
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 #register-form .policy-consent input {
   width: auto;
+  flex: 0 0 auto;
   margin: 3px 0 0;
   accent-color: var(--maroon);
+}
+#register-form .policy-consent a,
+#login-form .policy-consent a {
+  overflow-wrap: anywhere;
 }
 #register-form .policy-consent a {
   color: var(--maroon);
@@ -206,12 +213,14 @@ body {
 .login-policy-consent p { margin: 0; color: var(--muted); font-size: 13px; }
 .login-policy-consent .policy-consent {
   display: flex;
+  width: 100%;
+  min-width: 0;
   align-items: flex-start;
-  gap: 9px;
+  gap: 10px;
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.5;
 }
-.login-policy-consent input { width: auto; margin: 3px 0 0; accent-color: var(--maroon); }
+.login-policy-consent input { width: auto; flex: 0 0 auto; margin: 3px 0 0; accent-color: var(--maroon); }
 .login-policy-consent a { color: var(--maroon); }
 .form input,
 .form select,
