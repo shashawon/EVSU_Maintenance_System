@@ -19,8 +19,6 @@ let notificationFilter = "all";
 let undoBannerTimeout = null;
 let previousErrorFocus = null;
 let lucideLoadPromise = null;
-let timelineColumnObserver = null;
-let timelineColumnResizeHandler = null;
 const $ = (id) => document.getElementById(id);
 configure(() => token);
 const campusManager = createCampusManagement({ api, escapeHtml, toast, showError });
@@ -53,14 +51,6 @@ function ensureLucide() {
     });
   }
   return lucideLoadPromise;
-}
-function clearTimelineColumnSizing() {
-  timelineColumnObserver?.disconnect();
-  timelineColumnObserver = null;
-  if (timelineColumnResizeHandler) {
-    window.removeEventListener("resize", timelineColumnResizeHandler);
-    timelineColumnResizeHandler = null;
-  }
 }
 function showError(title, message) {
   const modal = $("error-modal");
@@ -277,7 +267,6 @@ async function showPage(name) {
     history.replaceState({}, document.title, `/app/campus-management?tab=${legacyCampusTab}`);
     name = "Campus Management";
   }
-  clearTimelineColumnSizing();
   currentPage = name;
   setActiveNav(name);
   setSidebarOpen(false);
@@ -286,6 +275,7 @@ async function showPage(name) {
   const main = $("main-content");
   main.innerHTML = "";
   $("dashboard-cards").innerHTML = "";
+  $("dashboard-cards").className = "cards";
   if (
     currentUser.role === "department_secretary" &&
     currentUser.profile?.assignment_status !== "approved" &&
@@ -406,7 +396,7 @@ function renderRequestTable(rows) {
     return;
   }
   $("request-table").innerHTML =
-    `<div class="table-wrap"><table><thead><tr><th>Request ID</th><th>Description</th><th>Location</th><th>Submitted by</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows
+    `<div class="table-wrap"><table class="request-table"><thead><tr><th>Request ID</th><th>Description</th><th>Location</th><th>Submitted by</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows
       .map((r) => {
         const ownRequest =
       r.is_own_request === true;
@@ -417,7 +407,7 @@ function renderRequestTable(rows) {
         const canCancel =
           (ownRequest || assignedToDepartment) &&
           !["resolved", "rejected", "cancelled"].includes(r.status);
-        return `<tr><td><b>${r.request_code}</b></td><td>${escapeHtml(r.description)}</td><td>${escapeHtml(r.location)}</td><td>${escapeHtml(r.submitter)}</td><td><span class="status ${r.status}">${formatStatus(r.status)}</span></td><td><button class="action" onclick="viewRequest(${r.id})">View</button>${canCancel ? ` <button class="action" onclick="cancelRequest(${r.id})">Cancel</button>` : ""}</td></tr>`;
+        return `<tr><td><b>${r.request_code}</b></td><td>${escapeHtml(r.description)}</td><td>${escapeHtml(r.location)}</td><td>${escapeHtml(r.submitter)}</td><td><span class="status ${r.status}">${formatStatus(r.status)}</span></td><td><div class="request-table-actions"><button class="action" onclick="viewRequest(${r.id})">View</button>${canCancel ? `<button class="action" onclick="cancelRequest(${r.id})">Cancel</button>` : ""}</div></td></tr>`;
       })
       .join("")}</tbody></table></div>`;
 }
@@ -491,7 +481,9 @@ async function confirmStudentDepartment() {
   }
 }
 async function viewRequest(id) {
-  clearTimelineColumnSizing();
+  $("dashboard-cards").innerHTML = "";
+  $("dashboard-cards").className = "cards";
+  $("page-title").textContent = "Request Details";
   const r = await api(`/requests/${id}`);
   const ownRequest =
     r.is_own_request === true;
@@ -499,9 +491,14 @@ async function viewRequest(id) {
     currentUser.role === "department_secretary" &&
     r.responsible_department_id === currentUser.profile?.department_id &&
     r.assigned_department_secretary_id === currentUser.profile?.id;
+  const isClosedRequest = ["resolved", "rejected", "cancelled"].includes(
+    r.status,
+  );
   const canCancel =
+    ["student", "department_secretary"].includes(currentUser.role) &&
     (ownRequest || assignedToDepartment) &&
-    !["resolved", "rejected", "cancelled"].includes(r.status);
+    !isClosedRequest;
+  const canUploadProgress = !isClosedRequest;
   const canAssignStaff =
     currentUser.role === "maintenance_secretary" &&
     ["approved", "assigned", "in_progress"].includes(r.status);
@@ -524,7 +521,7 @@ async function viewRequest(id) {
   const sections = [];
   if (canCancel)
     sections.push(
-      `<div class="section-head"><h3>Request Actions</h3></div><div class="toolbar"><button class="action" onclick="cancelRequest(${r.id})">Cancel Request</button></div>`,
+      `<div class="toolbar"><button class="action" onclick="cancelRequest(${r.id})">Cancel Request</button></div>`,
     );
   if (
     currentUser.role === "department_secretary" &&
@@ -614,14 +611,6 @@ async function viewRequest(id) {
   }
   const actions = sections.join("");
   const attachments = r.attachments || [];
-  const attachmentMarkup = attachments.length
-    ? attachments
-        .map(
-          (attachment) =>
-            `<article class="attachment-item"><a href="${escapeHtml(attachment.url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(attachment.url)}" alt="${escapeHtml(attachment.name)}" loading="lazy"></a><div class="attachment-meta"><b><span>${attachment.type === "progress" ? "Progress photo" : "Request photo"}</span></b><small>${attachment.uploaded_at ? new Date(attachment.uploaded_at).toLocaleString() : ""}</small></div></article>`,
-        )
-        .join("")
-    : '<p class="muted">No photos attached yet.</p>';
   const history = [...(r.history || [])].reverse();
   const timelineMarkup = history.length
     ? history
@@ -634,23 +623,22 @@ async function viewRequest(id) {
         })
         .join("")
     : '<li class="timeline-empty muted">No status updates recorded.</li>';
-  const isMaintenanceSecretary = currentUser.role === "maintenance_secretary";
   const formatDateTime = (value) =>
     value ? new Date(value).toLocaleString() : "—";
   const summaryAvailability = (value) =>
     value == null
-      ? '<span class="secretary-availability is-unspecified">Not specified</span>'
+      ? '<span class="request-availability is-unspecified">Not specified</span>'
       : value
-        ? '<span class="secretary-availability is-yes"><i data-lucide="check-circle-2" aria-hidden="true"></i>Yes</span>'
-        : '<span class="secretary-availability is-no"><i data-lucide="x-circle" aria-hidden="true"></i>No</span>';
-  const secretaryAttachmentMarkup = attachments.length
+        ? '<span class="request-availability is-yes"><i data-lucide="check-circle-2" aria-hidden="true"></i>Yes</span>'
+        : '<span class="request-availability is-no"><i data-lucide="x-circle" aria-hidden="true"></i>No</span>';
+  const attachmentListMarkup = attachments.length
     ? attachments
         .map(
           (attachment) =>
-            `<article class="secretary-attachment-item"><a class="secretary-attachment-preview" href="${escapeHtml(attachment.url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(attachment.url)}" alt="${escapeHtml(attachment.name)}" loading="lazy"></a><div class="secretary-attachment-meta"><b>${escapeHtml(attachment.name)}</b><small>${escapeHtml(formatDateTime(attachment.uploaded_at))}</small></div><div class="secretary-attachment-actions"><a href="${escapeHtml(attachment.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${escapeHtml(attachment.name)}"><i data-lucide="external-link" aria-hidden="true"></i></a><a href="${escapeHtml(attachment.url)}" download="${escapeHtml(attachment.name)}" aria-label="Download ${escapeHtml(attachment.name)}"><i data-lucide="download" aria-hidden="true"></i></a></div></article>`,
+            `<article class="request-attachment-item"><a class="request-attachment-preview" href="${escapeHtml(attachment.url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(attachment.url)}" alt="${escapeHtml(attachment.name)}" loading="lazy"></a><div class="request-attachment-meta"><b>${escapeHtml(attachment.name)}</b><small>${escapeHtml(formatDateTime(attachment.uploaded_at))}</small></div><div class="request-attachment-actions"><a href="${escapeHtml(attachment.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${escapeHtml(attachment.name)}"><i data-lucide="external-link" aria-hidden="true"></i></a><a href="${escapeHtml(attachment.url)}" download="${escapeHtml(attachment.name)}" aria-label="Download ${escapeHtml(attachment.name)}"><i data-lucide="download" aria-hidden="true"></i></a></div></article>`,
         )
         .join("")
-    : '<p class="muted secretary-empty">No attachments have been uploaded.</p>';
+    : '<p class="muted request-empty">No attachments have been uploaded.</p>';
   const latestHistory = history.at(-1);
   const resolvedHistory = history.find((entry) => entry.new_status === "resolved");
   const completionRemarks = (r.assignments || [])
@@ -673,70 +661,55 @@ async function viewRequest(id) {
       : r.status === "rejected"
         ? "Rejection reason"
         : "Latest update";
-  const secretaryRequestMarkup = isMaintenanceSecretary
-    ? `<div class="secretary-request-layout">
-        <div class="secretary-request-column">
-          <section class="detail-card secretary-card secretary-details-card">
-            <header class="secretary-card-heading"><i data-lucide="clipboard-list" aria-hidden="true"></i><h3>Request Details</h3><span class="secretary-request-code">${escapeHtml(r.request_code)}</span></header>
-            <div class="secretary-request-meta">
-              <div class="secretary-meta-item"><i data-lucide="user" aria-hidden="true"></i><div><span>Submitted by</span><strong>${escapeHtml(r.submitter || "Anonymous Student")}</strong></div></div>
-              <div class="secretary-meta-item"><i data-lucide="layers" aria-hidden="true"></i><div><span>Type</span><strong>${escapeHtml(r.request_type)}</strong></div></div>
-              <div class="secretary-meta-item"><i data-lucide="building-2" aria-hidden="true"></i><div><span>Academic department</span><strong>${escapeHtml(r.academic_department || "Not specified")}</strong></div></div>
-              <div class="secretary-meta-item"><i data-lucide="map-pin" aria-hidden="true"></i><div><span>Location</span><strong>${escapeHtml(r.location)}</strong></div></div>
-            </div>
-            <section class="secretary-note"><h4><i data-lucide="map-pin" aria-hidden="true"></i>Location details</h4><p>${escapeHtml(r.custom_location_description || "No additional location details.")}</p></section>
-            <section class="secretary-note"><h4><i data-lucide="file-text" aria-hidden="true"></i>Description</h4><p>${escapeHtml(r.description)}</p></section>
-            <section class="secretary-note"><h4><i data-lucide="info" aria-hidden="true"></i>Additional details</h4><p>${escapeHtml(r.additional_details || "None provided.")}</p></section>
-            <section class="secretary-note secretary-remarks"><h4><i data-lucide="message-circle" aria-hidden="true"></i>Department remarks</h4><p>${escapeHtml(r.department_remarks || "No department remarks yet.")}</p>${r.department_remarks && r.assigned_department_secretary ? `<small>— ${escapeHtml(r.assigned_department_secretary)}</small>` : ""}</section>
-            <section class="secretary-attachments"><h4><i data-lucide="paperclip" aria-hidden="true"></i>Attachments (${attachments.length})</h4><div class="secretary-attachment-list">${secretaryAttachmentMarkup}</div><form id="progress-upload" class="secretary-upload-form"><input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" aria-label="Upload progress photo" required><button class="action" type="submit"><i data-lucide="upload" aria-hidden="true"></i>Upload progress photo</button></form></section>
-          </section>
-        </div>
-        <div class="secretary-request-column">
-          <section class="detail-card secretary-card secretary-summary-card">
-            <header class="secretary-card-heading"><i data-lucide="clipboard-list" aria-hidden="true"></i><h3>Request Summary</h3></header>
-            <div class="secretary-summary-row"><i data-lucide="building-2" aria-hidden="true"></i><span>Responsible department</span><strong>${escapeHtml(r.responsible_department || "Not assigned")}</strong></div>
-            <div class="secretary-summary-row"><i data-lucide="user" aria-hidden="true"></i><span>Department secretary</span><strong>${escapeHtml(r.assigned_department_secretary || "Not assigned")}</strong></div>
-            <div class="secretary-summary-row"><i data-lucide="users" aria-hidden="true"></i><span>Assigned staff</span><strong>${assignedStaffMarkup}</strong></div>
-            <div class="secretary-summary-row"><i data-lucide="coins" aria-hidden="true"></i><span>Budget available</span><strong>${summaryAvailability(r.budget_available)}</strong></div>
-            <div class="secretary-summary-row"><i data-lucide="package" aria-hidden="true"></i><span>Materials available</span><strong>${summaryAvailability(r.materials_available)}</strong></div>
-          </section>
-          <section class="detail-card secretary-card secretary-status-card">
-            <header class="secretary-card-heading"><i data-lucide="flag" aria-hidden="true"></i><h3>Status</h3></header>
-            <div class="secretary-status-banner ${r.status === "resolved" ? "is-resolved" : ""}"><i data-lucide="${r.status === "resolved" ? "check-circle-2" : "clock"}" aria-hidden="true"></i><strong>${escapeHtml(formatStatus(r.status))}</strong></div>
-            <div class="secretary-status-row"><i data-lucide="calendar" aria-hidden="true"></i><span>${r.status === "resolved" ? "Resolved on" : "Last updated"}</span><strong>${escapeHtml(formatDateTime(statusDate))}</strong></div>
-            <div class="secretary-resolution"><i data-lucide="check" aria-hidden="true"></i><div><strong>${statusDetailLabel}</strong><p>${escapeHtml(statusDetail)}</p></div></div>
-          </section>
-          <section class="detail-card secretary-card secretary-timeline-card">
-            <header class="secretary-card-heading"><i data-lucide="list" aria-hidden="true"></i><h3>Progress Timeline</h3><span class="secretary-timeline-count">${history.length} updates</span></header>
-            <ol class="progress-timeline secretary-timeline">${timelineMarkup}</ol>
-          </section>
-        </div>
-      </div>`
-    : `<div class="detail-card request-detail-grid"><section class="request-info-panel"><h2>${escapeHtml(r.request_code)} <span class="status ${escapeHtml(r.status)}">${formatStatus(r.status)}</span></h2><p><b>Submitted by:</b> <span>${escapeHtml(r.submitter || "Anonymous Student")}</span></p>${r.academic_department ? `<p><b>Academic department:</b> ${escapeHtml(r.academic_department)}</p>` : ""}<p><b>Type:</b> ${escapeHtml(r.request_type)} &nbsp; <b>Location:</b> ${escapeHtml(r.location)}</p>${r.custom_location_description ? `<p><b>Location details:</b> ${escapeHtml(r.custom_location_description)}</p>` : ""}<p><b>Responsible department:</b> ${escapeHtml(r.responsible_department || "Not assigned")}</p><p><b>Department Secretary:</b> ${escapeHtml(r.assigned_department_secretary || "Not assigned")}</p><p><b>Description:</b> ${escapeHtml(r.description)}</p><p><b>Additional details:</b> ${escapeHtml(r.additional_details || "None")}</p><p><b>Budget available:</b> ${r.budget_available == null ? "Not specified" : r.budget_available ? "Yes" : "No"} &nbsp; <b>Materials available:</b> ${r.materials_available == null ? "Not specified" : r.materials_available ? "Yes" : "No"}</p><p><b>Department remarks:</b> ${escapeHtml(r.department_remarks || "None")}</p><p><b>Assigned staff:</b> ${assignedStaffMarkup}</p><p><b>Rejection reason:</b> ${escapeHtml(r.rejection_reason || "None")}</p><form id="progress-upload" class="toolbar"><input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" required><button class="action">Upload progress photo</button></form></section><aside class="attachment-panel"><h3>Photos &amp; Attachments</h3><div class="attachment-gallery">${attachmentMarkup}</div></aside></div><div class="detail-card"><h3>Progress Timeline</h3><ol class="progress-timeline">${timelineMarkup}</ol></div>`;
+  const requestDetailsMarkup = `
+    <div class="request-detail-layout">
+      <div class="request-detail-column">
+        <section class="detail-card request-detail-card request-details-card">
+          <header class="request-card-heading"><i data-lucide="clipboard-list" aria-hidden="true"></i><h3>Request Details</h3><span class="request-code">${escapeHtml(r.request_code)}</span></header>
+          <div class="request-meta">
+            <div class="request-meta-item"><i data-lucide="user" aria-hidden="true"></i><div><span>Submitted by</span><strong>${escapeHtml(r.submitter || "Anonymous Student")}</strong></div></div>
+            <div class="request-meta-item"><i data-lucide="layers" aria-hidden="true"></i><div><span>Type</span><strong>${escapeHtml(r.request_type)}</strong></div></div>
+            <div class="request-meta-item"><i data-lucide="building-2" aria-hidden="true"></i><div><span>Academic department</span><strong>${escapeHtml(r.academic_department || "Not specified")}</strong></div></div>
+            <div class="request-meta-item"><i data-lucide="map-pin" aria-hidden="true"></i><div><span>Location</span><strong>${escapeHtml(r.location)}</strong></div></div>
+          </div>
+          <section class="request-note"><h4><i data-lucide="map-pin" aria-hidden="true"></i>Location details</h4><p>${escapeHtml(r.custom_location_description || "No additional location details.")}</p></section>
+          <section class="request-note"><h4><i data-lucide="file-text" aria-hidden="true"></i>Description</h4><p>${escapeHtml(r.description)}</p></section>
+          <section class="request-note"><h4><i data-lucide="info" aria-hidden="true"></i>Additional details</h4><p>${escapeHtml(r.additional_details || "None provided.")}</p></section>
+          <section class="request-note request-remarks"><h4><i data-lucide="message-circle" aria-hidden="true"></i>Department remarks</h4><p>${escapeHtml(r.department_remarks || "No department remarks yet.")}</p>${r.department_remarks && r.assigned_department_secretary ? `<small>— ${escapeHtml(r.assigned_department_secretary)}</small>` : ""}</section>
+        </section>
+        ${actions ? `<section class="detail-card request-detail-card request-actions-card"><header class="request-card-heading"><i data-lucide="settings-2" aria-hidden="true"></i><h3>Request Actions</h3></header>${actions}</section>` : ""}
+        <section class="detail-card request-detail-card request-attachments-card">
+          <header class="request-card-heading"><i data-lucide="paperclip" aria-hidden="true"></i><h3>Attachments</h3><span class="request-code">${attachments.length}</span></header>
+          <div class="request-attachment-list">${attachmentListMarkup}</div>
+          ${canUploadProgress ? `<form id="progress-upload" class="request-upload-form"><input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" aria-label="Upload progress photo" required><button class="action" type="submit"><i data-lucide="upload" aria-hidden="true"></i>Upload progress photo</button></form>` : ""}
+        </section>
+      </div>
+      <div class="request-detail-column">
+        <section class="detail-card request-detail-card request-summary-card">
+          <header class="request-card-heading"><i data-lucide="clipboard-list" aria-hidden="true"></i><h3>Request Summary</h3></header>
+          <div class="request-summary-row"><i data-lucide="building-2" aria-hidden="true"></i><span>Responsible department</span><strong>${escapeHtml(r.responsible_department || "Not assigned")}</strong></div>
+          <div class="request-summary-row"><i data-lucide="user" aria-hidden="true"></i><span>Department secretary</span><strong>${escapeHtml(r.assigned_department_secretary || "Not assigned")}</strong></div>
+          <div class="request-summary-row"><i data-lucide="users" aria-hidden="true"></i><span>Assigned staff</span><strong>${assignedStaffMarkup}</strong></div>
+          <div class="request-summary-row"><i data-lucide="coins" aria-hidden="true"></i><span>Budget available</span><strong>${summaryAvailability(r.budget_available)}</strong></div>
+          <div class="request-summary-row"><i data-lucide="package" aria-hidden="true"></i><span>Materials available</span><strong>${summaryAvailability(r.materials_available)}</strong></div>
+        </section>
+        <section class="detail-card request-detail-card request-status-card">
+          <header class="request-card-heading"><i data-lucide="flag" aria-hidden="true"></i><h3>Status</h3></header>
+          <div class="request-status-banner ${r.status === "resolved" ? "is-resolved" : ""}"><i data-lucide="${r.status === "resolved" ? "check-circle-2" : "clock"}" aria-hidden="true"></i><strong>${escapeHtml(formatStatus(r.status))}</strong></div>
+          <div class="request-status-row"><i data-lucide="calendar" aria-hidden="true"></i><span>${r.status === "resolved" ? "Resolved on" : "Last updated"}</span><strong>${escapeHtml(formatDateTime(statusDate))}</strong></div>
+          <div class="request-resolution"><i data-lucide="check" aria-hidden="true"></i><div><strong>${statusDetailLabel}</strong><p>${escapeHtml(statusDetail)}</p></div></div>
+        </section>
+        <section class="detail-card request-detail-card request-timeline-card">
+          <header class="request-card-heading"><i data-lucide="list" aria-hidden="true"></i><h3>Progress Timeline</h3><span class="request-timeline-count">${history.length} updates</span></header>
+          <ol class="progress-timeline request-timeline">${timelineMarkup}</ol>
+        </section>
+      </div>
+    </div>`;
   $("main-content").innerHTML =
-    `${isMaintenanceSecretary ? `<button class="action secretary-back" onclick="showPage('Requests')"><i data-lucide="arrow-left" aria-hidden="true"></i>Back to Requests</button>` : `<button class="action" onclick="showPage('Requests')">← Back to Requests</button>`}${secretaryRequestMarkup}${actions ? `<div class="detail-card">${actions}</div>` : ""}`;
-  if (isMaintenanceSecretary) {
-    await ensureLucide();
-    window.lucide.createIcons();
-    const detailsColumn = document.querySelector(".secretary-details-card");
-    const timelineColumn = document.querySelector(
-      ".secretary-request-column:last-child",
-    );
-    const syncTimelineColumnHeight = () => {
-      timelineColumn.style.height = window.matchMedia("(max-width: 900px)")
-        .matches
-        ? ""
-        : `${detailsColumn.getBoundingClientRect().height}px`;
-    };
-    syncTimelineColumnHeight();
-    if (window.ResizeObserver) {
-      timelineColumnObserver = new ResizeObserver(syncTimelineColumnHeight);
-      timelineColumnObserver.observe(detailsColumn);
-    } else {
-      timelineColumnResizeHandler = syncTimelineColumnHeight;
-      window.addEventListener("resize", timelineColumnResizeHandler);
-    }
-  }
+    `<button class="action request-back" onclick="showPage('Requests')"><i data-lucide="arrow-left" aria-hidden="true"></i>Back to Requests</button>${requestDetailsMarkup}`;
+  $("page-subtitle").textContent = r.request_code;
+  await ensureLucide();
+  window.lucide.createIcons();
   if ($("triage-form"))
     $("triage-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -767,19 +740,21 @@ async function viewRequest(id) {
       }
       await assignStaff(r.id, staffProfileIds);
     };
-  $("progress-upload").onsubmit = async (e) => {
-    e.preventDefault();
-    try {
-      await api(`/requests/${r.id}/upload`, {
-        method: "POST",
-        body: new FormData(e.target),
-      });
-      toast("Photo uploaded");
-      viewRequest(r.id);
-    } catch (err) {
-      showError("Unable to upload photo", err.message);
-    }
-  };
+  const progressUpload = $("progress-upload");
+  if (progressUpload)
+    progressUpload.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api(`/requests/${r.id}/upload`, {
+          method: "POST",
+          body: new FormData(e.target),
+        });
+        toast("Photo uploaded");
+        viewRequest(r.id);
+      } catch (err) {
+        showError("Unable to upload photo", err.message);
+      }
+    };
   if ($("dept-form"))
     $("dept-form").onsubmit = async (e) => {
       e.preventDefault();

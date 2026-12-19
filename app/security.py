@@ -11,7 +11,7 @@ from app.models.models import User
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 SECRET_KEY = os.getenv("SECRET_KEY")
-if not SECRET_KEY or len(SECRET_KEY) < 32 or SECRET_KEY == "development-only-change-this-secret":
+if not SECRET_KEY or len(SECRET_KEY) < 32 or SECRET_KEY == "6PrPES5GfR7XcfYUxqF5PUaGtWm/kMvHTgNoy8Zkh4A=":
     raise RuntimeError("Set a SECRET_KEY of at least 32 characters before starting the application")
 ALGORITHM = "HS256"
 
