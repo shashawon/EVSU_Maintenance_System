@@ -8,7 +8,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.database import Base, engine, SessionLocal
 from app import models
 from app.models.models import User, MaintenanceSecretaryProfile
-from app.security import hash_password
+from app.security import SECRET_KEY, hash_password
 from app.routes import auth, users, requests, notifications, reports, departments
 
 load_dotenv()
@@ -19,7 +19,7 @@ app = FastAPI(
     description="Campus Maintenance Request Management System",
     version="1.0.0"
 )
-app.add_middleware(SessionMiddleware, secret_key=os.getenv("SECRET_KEY", "development-only-change-this-secret"))
+app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
@@ -111,6 +111,14 @@ def sync_policy_acceptance_schema():
         ))
 
 @app.on_event("startup")
+def sync_verification_attempt_schema():
+    with engine.begin() as connection:
+        connection.execute(text(
+            "ALTER TABLE verification_codes ADD COLUMN IF NOT EXISTS "
+            "attempts INTEGER NOT NULL DEFAULT 0"
+        ))
+
+@app.on_event("startup")
 def bootstrap_maintenance_secretary():
     email = os.getenv("BOOTSTRAP_ADMIN_EMAIL")
     password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD")
@@ -158,8 +166,9 @@ def application_home():
 @app.get("/app/{page}")
 def application_page(page: str):
     allowed_pages = {
-        "dashboard", "requests", "history", "notifications", "profile", "users",
+        "dashboard", "requests", "history", "notifications", "profile", "users", "accounts",
         "department-assignment", "department-secretaries", "departments", "locations",
+        "campus-management",
         "triage-queue", "reports",
     }
     if page not in allowed_pages:

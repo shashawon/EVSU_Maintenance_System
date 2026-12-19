@@ -102,6 +102,7 @@ class VerificationCode(Base):
     purpose = Column(String(30), default="signup")
     expires_at = Column(DateTime(timezone=True), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
 
 class MaintenanceRequest(Base):
     __tablename__ = "maintenance_requests"

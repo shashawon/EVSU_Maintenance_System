@@ -16,6 +16,8 @@ from app.services.notifications import send_email
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 PRIVACY_POLICY_VERSION = "1.0"
 TERMS_VERSION = "1.0"
+MAX_CODE_ATTEMPTS = 5
+CODE_RESEND_COOLDOWN = timedelta(seconds=60)
 oauth = OAuth()
 if os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"):
     oauth.register(
@@ -56,11 +58,19 @@ class ResetInput(BaseModel):
     new_password: str = Field(min_length=8)
 
 def issue_code(db, email, purpose):
+    now = datetime.now(timezone.utc)
+    existing = db.query(VerificationCode).filter_by(email=email, purpose=purpose).first()
+    if existing and existing.created_at:
+        created_at = existing.created_at
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        if now - created_at < CODE_RESEND_COOLDOWN:
+            return False
     code = f"{secrets.randbelow(10000):04d}"
     db.query(VerificationCode).filter_by(email=email, purpose=purpose).delete()
     db.add(VerificationCode(
         email=email, code_hash=hash_password(code), purpose=purpose,
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10)
+        expires_at=now + timedelta(minutes=10)
     ))
     db.commit()
     base_url = os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
@@ -80,6 +90,31 @@ def issue_code(db, email, purpose):
         )
         subject = "EVSU Maintenance System password reset"
     send_email(email, subject, body)
+    return True
+
+
+def validate_code(db, email, purpose, submitted_code):
+    record = (
+        db.query(VerificationCode)
+        .filter_by(email=email, purpose=purpose)
+        .with_for_update()
+        .first()
+    )
+    expires_at = record.expires_at if record else None
+    if expires_at and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not record or not expires_at or expires_at < datetime.now(timezone.utc):
+        if record:
+            db.delete(record)
+            db.commit()
+        raise HTTPException(400, "Code is invalid or expired")
+    if not verify_password(submitted_code, record.code_hash):
+        record.attempts += 1
+        if record.attempts >= MAX_CODE_ATTEMPTS:
+            db.delete(record)
+        db.commit()
+        raise HTTPException(400, "Code is invalid or expired")
+    return record
 
 @router.post("/register")
 def register(data: RegisterInput, db: Session = Depends(get_db)):
@@ -107,11 +142,7 @@ def register(data: RegisterInput, db: Session = Depends(get_db)):
 @router.post("/verify")
 def verify(data: VerifyInput, db: Session = Depends(get_db)):
     email = str(data.email).lower()
-    record = db.query(VerificationCode).filter_by(email=email, purpose="signup").first()
-    if not record or record.expires_at < datetime.now(timezone.utc):
-        raise HTTPException(400, "Code is invalid or expired")
-    if not verify_password(data.code, record.code_hash):
-        raise HTTPException(400, "Incorrect verification code")
+    record = validate_code(db, email, "signup", data.code)
     user = db.query(User).filter_by(email=email).first()
     if not user:
         raise HTTPException(404, "Account not found")
@@ -124,10 +155,9 @@ def verify(data: VerifyInput, db: Session = Depends(get_db)):
 def resend(data: ResendInput, db: Session = Depends(get_db)):
     email = str(data.email).lower()
     user = db.query(User).filter_by(email=email).first()
-    if not user or user.is_verified:
-        raise HTTPException(400, "Account not found or already verified")
-    issue_code(db, email, "signup")
-    return {"message": "A new code has been sent"}
+    if user and not user.is_verified:
+        issue_code(db, email, "signup")
+    return {"message": "If the account is eligible, a new code has been sent"}
 
 @router.post("/login")
 def login(
@@ -167,9 +197,7 @@ def forgot(data: ForgotInput, db: Session = Depends(get_db)):
 @router.post("/reset-password")
 def reset(data: ResetInput, db: Session = Depends(get_db)):
     email = str(data.email).lower()
-    record = db.query(VerificationCode).filter_by(email=email, purpose="reset").first()
-    if not record or record.expires_at < datetime.now(timezone.utc) or not verify_password(data.code, record.code_hash):
-        raise HTTPException(400, "Code is invalid or expired")
+    record = validate_code(db, email, "reset", data.code)
     user = db.query(User).filter_by(email=email).first()
     if not user:
         raise HTTPException(404, "Account not found")
@@ -205,7 +233,7 @@ async def google_callback(request: Request, db: Session = Depends(get_db)):
     if not user.is_active or not user.is_verified:
         raise HTTPException(403, "Account is not active or verified")
     jwt_token = create_access_token(user)
-    return RedirectResponse(f"/app?google_token={jwt_token}")
+    return RedirectResponse(f"/app#google_token={jwt_token}")
 
 @router.post("/google/complete-registration")
 def complete_google_registration(

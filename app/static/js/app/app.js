@@ -1,16 +1,29 @@
 import { api, configure, readableError } from "../shared/api-client.js";
+import { createCampusManagement } from "./campus-management.js";
 
 let token = localStorage.getItem("evsu_token");
 let currentUser = null;
 let currentRequests = [];
 let departmentSecretaryRows = [];
+let managedUsers = [];
+let accountTab = "all";
+let monthlyReportRequests = [];
+let monthlyReportPeriod = null;
+let monthlyReportSearch = "";
+let monthlyReportPage = 1;
+let monthlyReportLoadId = 0;
+let monthlyReportDownloadPending = false;
 let currentPage = "";
 let notificationRows = [];
 let notificationFilter = "all";
 let undoBannerTimeout = null;
 let previousErrorFocus = null;
+let lucideLoadPromise = null;
+let timelineColumnObserver = null;
+let timelineColumnResizeHandler = null;
 const $ = (id) => document.getElementById(id);
 configure(() => token);
+const campusManager = createCampusManagement({ api, escapeHtml, toast, showError });
 const formatStatus = (status = "") =>
   String(status)
     .replaceAll("_", " ")
@@ -21,6 +34,34 @@ const roleLabels = {
   maintenance_secretary: "Maintenance Secretary",
   maintenance_staff: "Maintenance Staff",
 };
+function ensureLucide() {
+  if (typeof window.lucide?.createIcons === "function")
+    return Promise.resolve();
+  if (!lucideLoadPromise) {
+    lucideLoadPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "/static/vendor/lucide.min.js";
+      script.onload = () => {
+        if (typeof window.lucide?.createIcons !== "function") {
+          reject(new Error("Lucide loaded without its icon renderer."));
+          return;
+        }
+        resolve();
+      };
+      script.onerror = () => reject(new Error("Unable to load Lucide icons."));
+      document.head.append(script);
+    });
+  }
+  return lucideLoadPromise;
+}
+function clearTimelineColumnSizing() {
+  timelineColumnObserver?.disconnect();
+  timelineColumnObserver = null;
+  if (timelineColumnResizeHandler) {
+    window.removeEventListener("resize", timelineColumnResizeHandler);
+    timelineColumnResizeHandler = null;
+  }
+}
 function showError(title, message) {
   const modal = $("error-modal");
   if (modal.classList.contains("hidden"))
@@ -149,9 +190,12 @@ async function loadApp() {
       await showPage("Department Assignment");
     } else {
       const requestedSlug = location.pathname.split("/").filter(Boolean).at(-1);
-      const requestedPage = [...document.querySelectorAll(".nav-btn")]
+      const legacyCampusTab = requestedSlug === "departments" ? "departments" : requestedSlug === "locations" ? "locations" : null;
+      const requestedPage = ["campus-management", "departments", "locations"].includes(requestedSlug) ? "Campus Management" : requestedSlug === "department-secretaries" ? "Accounts" : [...document.querySelectorAll(".nav-btn")]
         .find((button) => button.dataset.page.toLowerCase().replaceAll(" ", "-") === requestedSlug)
         ?.dataset.page || "Dashboard";
+      if (legacyCampusTab) history.replaceState({}, document.title, `/app/campus-management?tab=${legacyCampusTab}`);
+      if (requestedSlug === "department-secretaries") history.replaceState({}, document.title, "/app/accounts?tab=department-secretaries");
       await showPage(requestedPage);
     }
   } catch (e) {
@@ -202,10 +246,8 @@ function buildNavigation() {
   }
   if (currentUser.role === "maintenance_secretary") {
     [
-      "Users",
-      "Department Secretaries",
-      "Departments",
-      "Locations",
+      "Accounts",
+      "Campus Management",
       "Triage Queue",
       "Reports",
     ].forEach((name) => {
@@ -230,6 +272,12 @@ function setActiveNav(name) {
     .forEach((b) => b.classList.toggle("active", b.dataset.page === name));
 }
 async function showPage(name) {
+  const legacyCampusTab = name === "Departments" ? "departments" : name === "Locations" ? "locations" : null;
+  if (legacyCampusTab) {
+    history.replaceState({}, document.title, `/app/campus-management?tab=${legacyCampusTab}`);
+    name = "Campus Management";
+  }
+  clearTimelineColumnSizing();
   currentPage = name;
   setActiveNav(name);
   setSidebarOpen(false);
@@ -268,20 +316,17 @@ async function showPage(name) {
     profilePage();
     return;
   }
-  if (name === "Users") {
+  if (name === "Accounts" || name === "Users") {
     await usersPage();
     return;
   }
   if (name === "Department Secretaries") {
-    await departmentSecretariesPage();
+    history.replaceState({}, document.title, "/app/accounts?tab=department-secretaries");
+    await usersPage("department_secretaries");
     return;
   }
-  if (name === "Departments") {
-    await departmentsPage();
-    return;
-  }
-  if (name === "Locations") {
-    await locationsPage();
+  if (name === "Campus Management") {
+    await campusManagementPage();
     return;
   }
   if (name === "Triage Queue") {
@@ -364,7 +409,7 @@ function renderRequestTable(rows) {
     `<div class="table-wrap"><table><thead><tr><th>Request ID</th><th>Description</th><th>Location</th><th>Submitted by</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows
       .map((r) => {
         const ownRequest =
-          r.is_own_request === true || r.submitted_by === currentUser.id;
+      r.is_own_request === true;
         const assignedToDepartment =
           currentUser.role === "department_secretary" &&
           r.responsible_department_id === currentUser.profile?.department_id &&
@@ -446,9 +491,10 @@ async function confirmStudentDepartment() {
   }
 }
 async function viewRequest(id) {
+  clearTimelineColumnSizing();
   const r = await api(`/requests/${id}`);
   const ownRequest =
-    r.is_own_request === true || r.submitted_by === currentUser.id;
+    r.is_own_request === true;
   const assignedToDepartment =
     currentUser.role === "department_secretary" &&
     r.responsible_department_id === currentUser.profile?.department_id &&
@@ -588,8 +634,109 @@ async function viewRequest(id) {
         })
         .join("")
     : '<li class="timeline-empty muted">No status updates recorded.</li>';
+  const isMaintenanceSecretary = currentUser.role === "maintenance_secretary";
+  const formatDateTime = (value) =>
+    value ? new Date(value).toLocaleString() : "—";
+  const summaryAvailability = (value) =>
+    value == null
+      ? '<span class="secretary-availability is-unspecified">Not specified</span>'
+      : value
+        ? '<span class="secretary-availability is-yes"><i data-lucide="check-circle-2" aria-hidden="true"></i>Yes</span>'
+        : '<span class="secretary-availability is-no"><i data-lucide="x-circle" aria-hidden="true"></i>No</span>';
+  const secretaryAttachmentMarkup = attachments.length
+    ? attachments
+        .map(
+          (attachment) =>
+            `<article class="secretary-attachment-item"><a class="secretary-attachment-preview" href="${escapeHtml(attachment.url)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(attachment.url)}" alt="${escapeHtml(attachment.name)}" loading="lazy"></a><div class="secretary-attachment-meta"><b>${escapeHtml(attachment.name)}</b><small>${escapeHtml(formatDateTime(attachment.uploaded_at))}</small></div><div class="secretary-attachment-actions"><a href="${escapeHtml(attachment.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${escapeHtml(attachment.name)}"><i data-lucide="external-link" aria-hidden="true"></i></a><a href="${escapeHtml(attachment.url)}" download="${escapeHtml(attachment.name)}" aria-label="Download ${escapeHtml(attachment.name)}"><i data-lucide="download" aria-hidden="true"></i></a></div></article>`,
+        )
+        .join("")
+    : '<p class="muted secretary-empty">No attachments have been uploaded.</p>';
+  const latestHistory = history.at(-1);
+  const resolvedHistory = history.find((entry) => entry.new_status === "resolved");
+  const completionRemarks = (r.assignments || [])
+    .map((assignment) => assignment.completion_remarks)
+    .filter(Boolean)
+    .join(" · ");
+  const statusDetail =
+    r.status === "resolved"
+      ? resolvedHistory?.remarks || completionRemarks || "No resolution details recorded."
+      : r.status === "rejected"
+        ? r.rejection_reason || latestHistory?.remarks || "No rejection reason recorded."
+        : latestHistory?.remarks || "No additional status notes.";
+  const statusDate =
+    r.status === "resolved"
+      ? resolvedHistory?.changed_at || latestHistory?.changed_at
+      : latestHistory?.changed_at;
+  const statusDetailLabel =
+    r.status === "resolved"
+      ? "Resolution"
+      : r.status === "rejected"
+        ? "Rejection reason"
+        : "Latest update";
+  const secretaryRequestMarkup = isMaintenanceSecretary
+    ? `<div class="secretary-request-layout">
+        <div class="secretary-request-column">
+          <section class="detail-card secretary-card secretary-details-card">
+            <header class="secretary-card-heading"><i data-lucide="clipboard-list" aria-hidden="true"></i><h3>Request Details</h3><span class="secretary-request-code">${escapeHtml(r.request_code)}</span></header>
+            <div class="secretary-request-meta">
+              <div class="secretary-meta-item"><i data-lucide="user" aria-hidden="true"></i><div><span>Submitted by</span><strong>${escapeHtml(r.submitter || "Anonymous Student")}</strong></div></div>
+              <div class="secretary-meta-item"><i data-lucide="layers" aria-hidden="true"></i><div><span>Type</span><strong>${escapeHtml(r.request_type)}</strong></div></div>
+              <div class="secretary-meta-item"><i data-lucide="building-2" aria-hidden="true"></i><div><span>Academic department</span><strong>${escapeHtml(r.academic_department || "Not specified")}</strong></div></div>
+              <div class="secretary-meta-item"><i data-lucide="map-pin" aria-hidden="true"></i><div><span>Location</span><strong>${escapeHtml(r.location)}</strong></div></div>
+            </div>
+            <section class="secretary-note"><h4><i data-lucide="map-pin" aria-hidden="true"></i>Location details</h4><p>${escapeHtml(r.custom_location_description || "No additional location details.")}</p></section>
+            <section class="secretary-note"><h4><i data-lucide="file-text" aria-hidden="true"></i>Description</h4><p>${escapeHtml(r.description)}</p></section>
+            <section class="secretary-note"><h4><i data-lucide="info" aria-hidden="true"></i>Additional details</h4><p>${escapeHtml(r.additional_details || "None provided.")}</p></section>
+            <section class="secretary-note secretary-remarks"><h4><i data-lucide="message-circle" aria-hidden="true"></i>Department remarks</h4><p>${escapeHtml(r.department_remarks || "No department remarks yet.")}</p>${r.department_remarks && r.assigned_department_secretary ? `<small>— ${escapeHtml(r.assigned_department_secretary)}</small>` : ""}</section>
+            <section class="secretary-attachments"><h4><i data-lucide="paperclip" aria-hidden="true"></i>Attachments (${attachments.length})</h4><div class="secretary-attachment-list">${secretaryAttachmentMarkup}</div><form id="progress-upload" class="secretary-upload-form"><input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" aria-label="Upload progress photo" required><button class="action" type="submit"><i data-lucide="upload" aria-hidden="true"></i>Upload progress photo</button></form></section>
+          </section>
+        </div>
+        <div class="secretary-request-column">
+          <section class="detail-card secretary-card secretary-summary-card">
+            <header class="secretary-card-heading"><i data-lucide="clipboard-list" aria-hidden="true"></i><h3>Request Summary</h3></header>
+            <div class="secretary-summary-row"><i data-lucide="building-2" aria-hidden="true"></i><span>Responsible department</span><strong>${escapeHtml(r.responsible_department || "Not assigned")}</strong></div>
+            <div class="secretary-summary-row"><i data-lucide="user" aria-hidden="true"></i><span>Department secretary</span><strong>${escapeHtml(r.assigned_department_secretary || "Not assigned")}</strong></div>
+            <div class="secretary-summary-row"><i data-lucide="users" aria-hidden="true"></i><span>Assigned staff</span><strong>${assignedStaffMarkup}</strong></div>
+            <div class="secretary-summary-row"><i data-lucide="coins" aria-hidden="true"></i><span>Budget available</span><strong>${summaryAvailability(r.budget_available)}</strong></div>
+            <div class="secretary-summary-row"><i data-lucide="package" aria-hidden="true"></i><span>Materials available</span><strong>${summaryAvailability(r.materials_available)}</strong></div>
+          </section>
+          <section class="detail-card secretary-card secretary-status-card">
+            <header class="secretary-card-heading"><i data-lucide="flag" aria-hidden="true"></i><h3>Status</h3></header>
+            <div class="secretary-status-banner ${r.status === "resolved" ? "is-resolved" : ""}"><i data-lucide="${r.status === "resolved" ? "check-circle-2" : "clock"}" aria-hidden="true"></i><strong>${escapeHtml(formatStatus(r.status))}</strong></div>
+            <div class="secretary-status-row"><i data-lucide="calendar" aria-hidden="true"></i><span>${r.status === "resolved" ? "Resolved on" : "Last updated"}</span><strong>${escapeHtml(formatDateTime(statusDate))}</strong></div>
+            <div class="secretary-resolution"><i data-lucide="check" aria-hidden="true"></i><div><strong>${statusDetailLabel}</strong><p>${escapeHtml(statusDetail)}</p></div></div>
+          </section>
+          <section class="detail-card secretary-card secretary-timeline-card">
+            <header class="secretary-card-heading"><i data-lucide="list" aria-hidden="true"></i><h3>Progress Timeline</h3><span class="secretary-timeline-count">${history.length} updates</span></header>
+            <ol class="progress-timeline secretary-timeline">${timelineMarkup}</ol>
+          </section>
+        </div>
+      </div>`
+    : `<div class="detail-card request-detail-grid"><section class="request-info-panel"><h2>${escapeHtml(r.request_code)} <span class="status ${escapeHtml(r.status)}">${formatStatus(r.status)}</span></h2><p><b>Submitted by:</b> <span>${escapeHtml(r.submitter || "Anonymous Student")}</span></p>${r.academic_department ? `<p><b>Academic department:</b> ${escapeHtml(r.academic_department)}</p>` : ""}<p><b>Type:</b> ${escapeHtml(r.request_type)} &nbsp; <b>Location:</b> ${escapeHtml(r.location)}</p>${r.custom_location_description ? `<p><b>Location details:</b> ${escapeHtml(r.custom_location_description)}</p>` : ""}<p><b>Responsible department:</b> ${escapeHtml(r.responsible_department || "Not assigned")}</p><p><b>Department Secretary:</b> ${escapeHtml(r.assigned_department_secretary || "Not assigned")}</p><p><b>Description:</b> ${escapeHtml(r.description)}</p><p><b>Additional details:</b> ${escapeHtml(r.additional_details || "None")}</p><p><b>Budget available:</b> ${r.budget_available == null ? "Not specified" : r.budget_available ? "Yes" : "No"} &nbsp; <b>Materials available:</b> ${r.materials_available == null ? "Not specified" : r.materials_available ? "Yes" : "No"}</p><p><b>Department remarks:</b> ${escapeHtml(r.department_remarks || "None")}</p><p><b>Assigned staff:</b> ${assignedStaffMarkup}</p><p><b>Rejection reason:</b> ${escapeHtml(r.rejection_reason || "None")}</p><form id="progress-upload" class="toolbar"><input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" required><button class="action">Upload progress photo</button></form></section><aside class="attachment-panel"><h3>Photos &amp; Attachments</h3><div class="attachment-gallery">${attachmentMarkup}</div></aside></div><div class="detail-card"><h3>Progress Timeline</h3><ol class="progress-timeline">${timelineMarkup}</ol></div>`;
   $("main-content").innerHTML =
-    `<button class="action" onclick="showPage('Requests')">← Back to Requests</button><div class="detail-card request-detail-grid"><section class="request-info-panel"><h2>${escapeHtml(r.request_code)} <span class="status ${escapeHtml(r.status)}">${formatStatus(r.status)}</span></h2><p><b>Submitted by:</b> <span>${escapeHtml(r.submitter || "Anonymous Student")}</span></p>${r.academic_department ? `<p><b>Academic department:</b> ${escapeHtml(r.academic_department)}</p>` : ""}<p><b>Type:</b> ${escapeHtml(r.request_type)} &nbsp; <b>Location:</b> ${escapeHtml(r.location)}</p>${r.custom_location_description ? `<p><b>Location details:</b> ${escapeHtml(r.custom_location_description)}</p>` : ""}<p><b>Responsible department:</b> ${escapeHtml(r.responsible_department || "Not assigned")}</p><p><b>Department Secretary:</b> ${escapeHtml(r.assigned_department_secretary || "Not assigned")}</p><p><b>Description:</b> ${escapeHtml(r.description)}</p><p><b>Additional details:</b> ${escapeHtml(r.additional_details || "None")}</p><p><b>Budget available:</b> ${r.budget_available == null ? "Not specified" : r.budget_available ? "Yes" : "No"} &nbsp; <b>Materials available:</b> ${r.materials_available == null ? "Not specified" : r.materials_available ? "Yes" : "No"}</p><p><b>Department remarks:</b> ${escapeHtml(r.department_remarks || "None")}</p><p><b>Assigned staff:</b> ${assignedStaffMarkup}</p><p><b>Rejection reason:</b> ${escapeHtml(r.rejection_reason || "None")}</p><form id="progress-upload" class="toolbar"><input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp" required><button class="action">Upload progress photo</button></form></section><aside class="attachment-panel"><h3>Photos &amp; Attachments</h3><div class="attachment-gallery">${attachmentMarkup}</div></aside></div><div class="detail-card"><h3>Progress Timeline</h3><ol class="progress-timeline">${timelineMarkup}</ol></div>${actions ? `<div class="detail-card">${actions}</div>` : ""}`;
+    `${isMaintenanceSecretary ? `<button class="action secretary-back" onclick="showPage('Requests')"><i data-lucide="arrow-left" aria-hidden="true"></i>Back to Requests</button>` : `<button class="action" onclick="showPage('Requests')">← Back to Requests</button>`}${secretaryRequestMarkup}${actions ? `<div class="detail-card">${actions}</div>` : ""}`;
+  if (isMaintenanceSecretary) {
+    await ensureLucide();
+    window.lucide.createIcons();
+    const detailsColumn = document.querySelector(".secretary-details-card");
+    const timelineColumn = document.querySelector(
+      ".secretary-request-column:last-child",
+    );
+    const syncTimelineColumnHeight = () => {
+      timelineColumn.style.height = window.matchMedia("(max-width: 900px)")
+        .matches
+        ? ""
+        : `${detailsColumn.getBoundingClientRect().height}px`;
+    };
+    syncTimelineColumnHeight();
+    if (window.ResizeObserver) {
+      timelineColumnObserver = new ResizeObserver(syncTimelineColumnHeight);
+      timelineColumnObserver.observe(detailsColumn);
+    } else {
+      timelineColumnResizeHandler = syncTimelineColumnHeight;
+      window.addEventListener("resize", timelineColumnResizeHandler);
+    }
+  }
   if ($("triage-form"))
     $("triage-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -1224,50 +1371,58 @@ function openDeleteAccountSettings() {
     },
   );
 }
-async function usersPage() {
-  const rows = await api("/users");
-  const groupedRoles = [
-    "maintenance_secretary",
-    "department_secretary",
-    "maintenance_staff",
-  ];
-  const userGroups = groupedRoles
-    .map((role) => {
-      const users = rows.filter((user) => user.role === role);
-      if (!users.length) return "";
-      return `<section class="user-role-group"><h3>${escapeHtml(roleLabels[role])}</h3><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Verified</th><th>Active</th></tr></thead><tbody>${users.map((user, index) => `<tr><td>${index + 1}. ${escapeHtml(user.name)}</td><td>${escapeHtml(user.email)}</td><td>${user.is_verified ? "Verified" : "Unverified"}</td><td>${user.is_active ? "Active" : "Inactive"}</td></tr>`).join("")}</tbody></table></div></section>`;
-    })
-    .join("");
-  $("main-content").innerHTML =
-    `<div class="section-head"><h2>Account Management</h2></div><form id="user-form" class="inline-form"><label>First name<input name="first_name" required></label><label>Last name<input name="last_name" required></label><label>Email<input name="email" type="email" required></label><label>Temporary password<input name="password" type="password" minlength="8" required></label><label>Role<select name="role"><option value="department_secretary">Department Secretary</option><option value="maintenance_staff">Maintenance Staff</option></select></label><label>Specialization (staff only)<input name="department_name" placeholder="e.g. Electrical"></label><label>Contact number<input name="contact_number"></label><button class="primary">Create Account</button></form><div class="section-head"><h2>Users</h2></div>${userGroups || '<div class="empty card">No managed accounts found.</div>'}`;
-  const departmentField =
-    $("user-form").elements.department_name.closest("label");
-  const updateDepartmentField = () => {
-    departmentField.classList.toggle(
-      "hidden",
-      $("user-form").elements.role.value !== "maintenance_staff",
-    );
-  };
-  $("user-form").elements.role.onchange = updateDepartmentField;
-  updateDepartmentField();
-  $("user-form").onsubmit = async (e) => {
-    e.preventDefault();
-    const d = Object.fromEntries(new FormData(e.target));
+async function usersPage(tab = "all") {
+  if (tab === "all" && new URLSearchParams(location.search).get("tab") === "department-secretaries") tab = "department_secretaries";
+  accountTab = tab;
+  const [users, secretaries] = await Promise.all([api("/users"), api("/department-secretaries")]);
+  departmentSecretaryRows = secretaries;
+  managedUsers = users.map((user) => ({
+    ...user,
+    secretary: secretaries.find((row) => row.user_id === user.id) || null,
+  }));
+  $("page-title").textContent = "Account Management";
+  $("page-subtitle").textContent = "Manage staff accounts, roles, and department assignments.";
+  $("main-content").innerHTML = `<div class="account-heading"><div><h2>Account Management</h2><p>Review and manage system accounts.</p></div><button class="primary" id="create-account-open">+ Create Account</button></div><div class="account-tabs" role="tablist" aria-label="Account roles">${[["all","All Users",null],["maintenance_secretary","Maintenance Secretary","maintenance_secretary"],["department_secretaries","Department Secretaries","department_secretary"],["maintenance_staff","Maintenance Staff","maintenance_staff"]].map(([key,label,role]) => `<button class="account-tab" role="tab" data-tab="${key}">${label} <span id="count-${key}">0</span></button>`).join("")}</div><label class="account-search">Search accounts<input id="account-search" type="search" placeholder="Search name or email"></label><p class="account-count" id="account-count"></p><div id="account-table"></div>`;
+  $("create-account-open").onclick = openCreateAccount;
+  $("account-search").addEventListener("input", renderAccounts);
+  document.querySelectorAll(".account-tab").forEach((button) => button.addEventListener("click", () => { accountTab = button.dataset.tab; renderAccounts(); }));
+  renderAccounts();
+}
+function renderAccounts() {
+  const roles = { maintenance_secretary: "maintenance_secretary", department_secretaries: "department_secretary", maintenance_staff: "maintenance_staff" };
+  const selectedRole = roles[accountTab];
+  const roleRows = selectedRole ? managedUsers.filter((user) => user.role === selectedRole) : managedUsers;
+  const query = ($("account-search")?.value || "").trim().toLowerCase();
+  const rows = roleRows.filter((user) => `${user.name} ${user.email}`.toLowerCase().includes(query));
+  document.querySelectorAll(".account-tab").forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.tab === accountTab);
+    tab.setAttribute("aria-selected", String(tab.dataset.tab === accountTab));
+    const role = roles[tab.dataset.tab];
+    $(`count-${tab.dataset.tab}`).textContent = managedUsers.filter((user) => !role || user.role === role).length;
+  });
+  $("account-count").textContent = `${rows.length} ${rows.length === 1 ? "account" : "accounts"}`;
+  const isAll = accountTab === "all", isSecretary = accountTab === "department_secretaries";
+  const headings = `${isAll ? "<th>Role</th>" : ""}${isSecretary ? "<th>Department</th><th>Pending requests</th>" : ""}`;
+  $("account-table").innerHTML = rows.length ? `<div class="table-wrap account-table-wrap"><table><thead><tr><th>Name and email</th>${headings}<th>Email verification</th><th>Account status</th><th>Actions</th></tr></thead><tbody>${rows.map((user) => `<tr><td><strong>${escapeHtml(user.name)}</strong><small class="account-email">${escapeHtml(user.email)}</small></td>${isAll ? `<td>${escapeHtml(roleLabels[user.role])}</td>` : ""}${isSecretary ? `<td>${escapeHtml(user.secretary?.department || "Not assigned")}</td><td>${user.secretary?.pending_requests ?? 0}</td>` : ""}<td><span class="account-badge ${user.is_verified ? "is-good" : "is-muted"}">${user.is_verified ? "Verified" : "Unverified"}</span></td><td><span class="account-badge ${user.is_active ? "is-good" : "is-muted"}">${user.is_active ? "Active" : "Inactive"}</span></td><td><button class="action" data-user-id="${user.id}">View</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty card">${query ? "No accounts match your search." : "No accounts in this role yet."}</div>`;
+  $("account-table").querySelectorAll("[data-user-id]").forEach((button) => button.addEventListener("click", () => accountDetails(Number(button.dataset.userId))));
+}
+function openCreateAccount() {
+  document.getElementById("create-account-modal")?.remove();
+  document.body.insertAdjacentHTML("beforeend", `<div class="secretary-modal-backdrop" id="create-account-modal"><section class="secretary-modal account-create-modal" role="dialog" aria-modal="true" aria-labelledby="create-account-title"><div class="secretary-modal-heading"><div><p class="eyebrow">ACCOUNT MANAGEMENT</p><h2 id="create-account-title">Create Account</h2></div><button class="secretary-modal-close" type="button" aria-label="Close" data-close-create>&times;</button></div><form id="user-form"><div class="create-form-grid"><label>First name<input name="first_name" required></label><label>Last name<input name="last_name" required></label><label class="full">Email<input name="email" type="email" required></label><label class="full">Temporary password<input name="password" type="password" minlength="8" required autocomplete="new-password"></label><label class="full">Role<select name="role"><option value="department_secretary">Department Secretary</option><option value="maintenance_staff">Maintenance Staff</option></select></label><label class="full hidden" id="specialization-field">Specialization<input name="department_name" placeholder="e.g. Electrical"></label><label class="full" id="contact-field">Contact number<input name="contact_number" type="tel"></label></div><p class="account-form-error hidden" id="account-form-error" role="alert"></p><footer class="account-modal-footer"><button class="action" type="button" data-close-create>Cancel</button><button class="primary" id="create-account-submit">Create Account</button></footer></form></section></div>`);
+  const modal = $("create-account-modal"), form = $("user-form");
+  const role = form.elements.role;
+  const updateFields = () => { $("specialization-field").classList.toggle("hidden", role.value !== "maintenance_staff"); $("contact-field").classList.toggle("hidden", role.value !== "maintenance_staff"); };
+  role.addEventListener("change", updateFields); updateFields();
+  modal.querySelectorAll("[data-close-create]").forEach((button) => button.onclick = () => modal.remove());
+  modal.addEventListener("click", (event) => { if (event.target === modal) modal.remove(); });
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const submit = $("create-account-submit"), error = $("account-form-error"), data = Object.fromEntries(new FormData(form));
+    submit.disabled = true; submit.textContent = "Creating…"; error.classList.add("hidden");
     try {
-      await api("/users/staff", {
-        method: "POST",
-        body: {
-          ...d,
-          department_name: null,
-          specialization:
-            d.role === "maintenance_staff" ? d.department_name : null,
-        },
-      });
-      toast("Account created");
-      usersPage();
-    } catch (err) {
-      showError("Unable to create account", err.message);
-    }
+      await api("/users/staff", { method: "POST", body: { ...data, department_name: null, specialization: data.role === "maintenance_staff" ? data.department_name : null } });
+      modal.remove(); toast("Account created"); await usersPage(data.role === "maintenance_staff" ? "maintenance_staff" : "department_secretaries");
+    } catch (err) { error.textContent = err.message; error.classList.remove("hidden"); submit.disabled = false; submit.textContent = "Create Account"; }
   };
 }
 async function departmentAssignmentPage() {
@@ -1302,188 +1457,28 @@ async function departmentAssignmentPage() {
     }
   };
 }
-async function departmentsPage() {
-  const departments = await api("/departments?include_inactive=true");
-  $("main-content").innerHTML =
-    `<div class="detail-card"><h2>Manage Departments</h2><form id="department-form" class="inline-form"><label>Department name<input name="name" maxlength="150" required></label><label>Description<input name="description"></label><button class="primary">Add Department</button></form></div><div class="table-wrap"><table><thead><tr><th>Department</th><th>Description</th><th>Assigned secretary</th><th>Created</th><th>Status</th><th>Action</th></tr></thead><tbody>${departments.map((department) => `<tr><td>${escapeHtml(department.name)}</td><td>${escapeHtml(department.description || "")}</td><td>${escapeHtml((department.assigned_secretaries || []).join(", ") || "Unassigned")}</td><td>${department.created_at ? new Date(department.created_at).toLocaleDateString() : "—"}</td><td>${department.is_active ? "Active" : "Inactive"}</td><td><button class="action" onclick="editDepartment(${department.id})">Edit</button> <button class="action" onclick="toggleDepartment(${department.id},${!department.is_active})">${department.is_active ? "Deactivate" : "Activate"}</button></td></tr>`).join("")}</tbody></table></div>`;
-  $("department-form").onsubmit = async (event) => {
-    event.preventDefault();
-    const form = Object.fromEntries(new FormData(event.target));
-    try {
-      await api("/departments", { method: "POST", body: form });
-      toast("Department created");
-      departmentsPage();
-    } catch (err) {
-      showError("Unable to create department", err.message);
-    }
-    async function editDepartment(id) {
-      const departments = await api("/departments?include_inactive=true");
-      const department = departments.find((item) => item.id === id);
-      if (!department) return;
-      const name = prompt("Department name:", department.name);
-      if (name === null) return;
-      const description = prompt(
-        "Department description:",
-        department.description || "",
-      );
-      if (description === null) return;
-      try {
-        await api(`/departments/${id}`, {
-          method: "PATCH",
-          body: { name, description },
-        });
-        departmentsPage();
-      } catch (err) {
-        showError("Unable to update department", err.message);
-      }
-    }
-  };
-}
-async function toggleDepartment(id, active) {
-  if (!confirm(`${active ? "Activate" : "Deactivate"} this department?`))
-    return;
-  try {
-    await api(`/departments/${id}`, {
-      method: "PATCH",
-      body: { is_active: active },
-    });
-    departmentsPage();
-  } catch (err) {
-    showError("Unable to update department", err.message);
-  }
-}
-async function editDepartment(id) {
-  const departments = await api("/departments?include_inactive=true");
-  const department = departments.find((item) => item.id === id);
-  if (!department) return;
-  const name = prompt("Department name:", department.name);
-  if (name === null) return;
-  const description = prompt("Department description:", department.description || "");
-  if (description === null) return;
-  try {
-    await api(`/departments/${id}`, { method: "PATCH", body: { name, description } });
-    departmentsPage();
-  } catch (err) {
-    showError("Unable to update department", err.message);
-  }
-}
-async function locationsPage() {
-  const [locations, departments] = await Promise.all([
-    api("/locations?include_inactive=true"),
-    api("/departments?include_inactive=true"),
-  ]);
-  $("main-content").innerHTML =
-    `<div class="detail-card"><h2>Manage Campus Locations</h2><form id="location-form" class="inline-form"><label>Location name<input name="name" maxlength="180" required></label><label>Building name<input name="building_name" maxlength="180"></label><label>Responsible department<select name="department_id"><option value="">Unmapped / triage</option>${departments.map((department) => `<option value="${department.id}">${escapeHtml(department.name)}</option>`).join("")}</select></label><label>Description<input name="description"></label><button class="primary">Add Location</button></form></div><div class="table-wrap"><table><thead><tr><th>Location</th><th>Building</th><th>Responsible department</th><th>Created</th><th>Status</th><th>Action</th></tr></thead><tbody>${locations.map((location) => `<tr><td>${escapeHtml(location.name)}</td><td>${escapeHtml(location.building_name || "")}</td><td>${escapeHtml(location.department_name || "Unmapped")}</td><td>${location.created_at ? new Date(location.created_at).toLocaleDateString() : "—"}</td><td>${location.is_active ? "Active" : "Inactive"}</td><td><button class="action" onclick="editLocation(${location.id})">Edit</button> <button class="action" onclick="toggleLocation(${location.id},${!location.is_active})">${location.is_active ? "Deactivate" : "Activate"}</button></td></tr>`).join("")}</tbody></table></div>`;
-  $("location-form").onsubmit = async (event) => {
-    event.preventDefault();
-    const form = new FormData(event.target);
-    const departmentId = form.get("department_id");
-    const body = Object.fromEntries(form);
-    body.department_id = departmentId ? Number(departmentId) : null;
-    try {
-      await api("/locations", { method: "POST", body });
-      toast("Location created");
-      locationsPage();
-    } catch (err) {
-      showError("Unable to create location", err.message);
-    }
-    async function editLocation(id) {
-      const [locations, departments] = await Promise.all([
-        api("/locations?include_inactive=true"),
-        api("/departments?include_inactive=true"),
-      ]);
-      const location = locations.find((item) => item.id === id);
-      if (!location) return;
-      const name = prompt("Location name:", location.name);
-      if (name === null) return;
-      const building = prompt("Building name:", location.building_name || "");
-      if (building === null) return;
-      const departmentId = prompt(
-        `Responsible department ID (blank for unmapped):\n${departments.map((item) => `${item.id}: ${item.name}`).join("\n")}`,
-        location.department_id || "",
-      );
-      if (departmentId === null) return;
-      const description = prompt(
-        "Location description:",
-        location.description || "",
-      );
-      if (description === null) return;
-      try {
-        await api(`/locations/${id}`, {
-          method: "PATCH",
-          body: {
-            name,
-            building_name: building || null,
-            department_id: departmentId ? Number(departmentId) : null,
-            description: description || null,
-          },
-        });
-        locationsPage();
-      } catch (err) {
-        showError("Unable to update location", err.message);
-      }
-    }
-  };
-}
-async function toggleLocation(id, active) {
-  if (!confirm(`${active ? "Activate" : "Deactivate"} this location?`)) return;
-  try {
-    await api(`/locations/${id}`, {
-      method: "PATCH",
-      body: { is_active: active },
-    });
-    locationsPage();
-  } catch (err) {
-    showError("Unable to update location", err.message);
-  }
-}
-async function editLocation(id) {
-  const [locations, departments] = await Promise.all([
-    api("/locations?include_inactive=true"),
-    api("/departments?include_inactive=true"),
-  ]);
-  const location = locations.find((item) => item.id === id);
-  if (!location) return;
-  const name = prompt("Location name:", location.name);
-  if (name === null) return;
-  const building = prompt("Building name:", location.building_name || "");
-  if (building === null) return;
-  const departmentId = prompt(
-    `Responsible department ID (blank for unmapped):\n${departments.map((item) => `${item.id}: ${item.name}`).join("\n")}`,
-    location.department_id || "",
-  );
-  if (departmentId === null) return;
-  const description = prompt("Location description:", location.description || "");
-  if (description === null) return;
-  try {
-    await api(`/locations/${id}`, {
-      method: "PATCH",
-      body: { name, building_name: building, department_id: departmentId ? Number(departmentId) : null, description },
-    });
-    locationsPage();
-  } catch (err) {
-    showError("Unable to update location", err.message);
-  }
+async function campusManagementPage(tab) {
+  await campusManager.render(tab);
 }
 async function departmentSecretariesPage() {
-  departmentSecretaryRows = await api("/department-secretaries");
-  $("main-content").innerHTML =
-    `<div class="section-head"><h2>Department Secretaries</h2></div><div class="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Department</th><th>Verified</th><th>Account</th><th>Assignment</th><th>Pending requests</th><th>Assigned date</th><th>Actions</th></tr></thead><tbody>${departmentSecretaryRows.map((secretary) => `<tr><td>${escapeHtml(secretary.name)}</td><td>${escapeHtml(secretary.email)}</td><td>${escapeHtml(secretary.department || "Not assigned")}</td><td>${secretary.is_verified ? "Verified" : "Unverified"}</td><td>${secretary.is_active ? "Active" : "Inactive"}</td><td>${escapeHtml(formatStatus(secretary.assignment_status))}</td><td>${secretary.pending_requests}</td><td>${secretary.assigned_at ? new Date(secretary.assigned_at).toLocaleDateString() : "?"}</td><td><button class="action" onclick="secretaryDetails(${secretary.profile_id})">View</button></td></tr>`).join("")}</tbody></table></div>`;
+  await usersPage("department_secretaries");
 }
 async function secretaryDetails(profileId) {
   const secretary = departmentSecretaryRows.find(
     (item) => item.profile_id === profileId,
   );
-  if (!secretary) return;
+  if (secretary) accountDetails(secretary.user_id);
+}
+function accountDetails(userId) {
+  const user = managedUsers.find((item) => item.id === userId);
+  if (!user) return;
   closeSecretaryDetails();
-  const pendingActions =
-    secretary.assignment_status === "pending"
-      ? `<button class="primary" onclick="decideSecretary(${secretary.profile_id},true)">Approve assignment</button><button class="action" onclick="decideSecretary(${secretary.profile_id},false)">Reject</button>`
-      : "";
-  document.body.insertAdjacentHTML(
-    "beforeend",
-    `<div class="secretary-modal-backdrop" id="secretary-modal" onclick="if(event.target===this)closeSecretaryDetails()"><section class="secretary-modal" role="dialog" aria-modal="true" aria-labelledby="secretary-modal-title"><div class="secretary-modal-heading"><div><p class="eyebrow">Department Secretary</p><h2 id="secretary-modal-title">${escapeHtml(secretary.name)}</h2></div><button class="secretary-modal-close" aria-label="Close" onclick="closeSecretaryDetails()">&times;</button></div><div class="secretary-modal-details"><p><b>Email</b><span>${escapeHtml(secretary.email)}</span></p><p><b>Contact</b><span>${escapeHtml(secretary.contact || "Not provided")}</span></p><p><b>Department</b><span>${escapeHtml(secretary.department || "Not assigned")}</span></p><p><b>Email verification</b><span>${secretary.is_verified ? "Verified" : "Unverified"}</span></p><p><b>Account status</b><span>${secretary.is_active ? "Active" : "Inactive"}</span></p><p><b>Assignment</b><span>${escapeHtml(formatStatus(secretary.assignment_status))}</span></p><p><b>Assigned date</b><span>${secretary.assigned_at ? new Date(secretary.assigned_at).toLocaleString() : "Not assigned"}</span></p><p><b>Pending requests</b><span>${secretary.pending_requests}</span></p></div><div class="secretary-modal-actions"><button class="action" onclick="viewSecretaryRequests(${secretary.profile_id})">Requests</button>${pendingActions}<button class="action" onclick="changeSecretaryDepartment(${secretary.profile_id})">Change department</button><button class="action" onclick="toggleSecretary(${secretary.user_id},${!secretary.is_active})">${secretary.is_active ? "Deactivate" : "Activate"}</button></div></section></div>`,
-  );
+  const secretary = user.secretary;
+  const canManage = currentUser.role === "maintenance_secretary";
+  const isSelf = currentUser.id === user.id;
+  const secretaryActions = secretary && canManage ? `<button class="action" onclick="viewSecretaryRequests(${secretary.profile_id})">View Requests</button>${secretary.assignment_status === "pending" ? `<button class="primary" onclick="decideSecretary(${secretary.profile_id},true)">Approve assignment</button><button class="action" onclick="decideSecretary(${secretary.profile_id},false)">Reject</button>` : ""}<button class="action" onclick="changeSecretaryDepartment(${secretary.profile_id})">Change Department</button>` : "";
+  const statusAction = canManage && !isSelf ? `<button class="action" onclick="toggleSecretary(${user.id},${!user.is_active})">${user.is_active ? "Deactivate" : "Activate"} Account</button>` : "";
+  document.body.insertAdjacentHTML("beforeend", `<div class="secretary-modal-backdrop" id="secretary-modal" onclick="if(event.target===this)closeSecretaryDetails()"><section class="secretary-modal" role="dialog" aria-modal="true" aria-labelledby="secretary-modal-title"><div class="secretary-modal-heading"><div><p class="eyebrow">${escapeHtml(roleLabels[user.role])}</p><h2 id="secretary-modal-title">${escapeHtml(user.name)}</h2></div><button class="secretary-modal-close" aria-label="Close" onclick="closeSecretaryDetails()">&times;</button></div><h3 class="account-section-title">Account Information</h3><div class="secretary-modal-details"><p><b>Role</b><span>${escapeHtml(roleLabels[user.role])}</span></p><p><b>Email</b><span>${escapeHtml(user.email)}</span></p><p><b>Email verification</b><span>${user.is_verified ? "Verified" : "Unverified"}</span></p><p><b>Account status</b><span>${user.is_active ? "Active" : "Inactive"}</span></p>${user.role === "maintenance_staff" ? `<p><b>Contact number</b><span>${escapeHtml(user.contact_number || "Not provided")}</span></p><p><b>Specialization</b><span>${escapeHtml(user.specialization || "Not provided")}</span></p>` : ""}</div>${secretary ? `<h3 class="account-section-title">Department Assignment</h3><div class="secretary-modal-details"><p><b>Contact number</b><span>${escapeHtml(secretary.contact || "Not provided")}</span></p><p><b>Assigned department</b><span>${escapeHtml(secretary.department || "Not assigned")}</span></p><p><b>Assignment status</b><span>${escapeHtml(formatStatus(secretary.assignment_status))}</span></p><p><b>Assigned date</b><span>${secretary.assigned_at ? new Date(secretary.assigned_at).toLocaleString() : "Not assigned"}</span></p><p><b>Pending requests</b><span>${secretary.pending_requests}</span></p></div>` : ""}<div class="secretary-modal-actions">${secretaryActions}${statusAction}</div></section></div>`);
   document.addEventListener("keydown", secretaryModalEscape);
 }
 function secretaryModalEscape(event) {
@@ -1504,7 +1499,7 @@ async function decideSecretary(profileId, approved) {
       body: { approved, reason },
     });
     toast(`Assignment ${approved ? "approved" : "rejected"}`);
-    departmentSecretariesPage();
+    await usersPage("department_secretaries");
   } catch (err) {
     showError("Unable to update secretary assignment", err.message);
   }
@@ -1523,7 +1518,7 @@ async function changeSecretaryDepartment(profileId) {
       method: "PATCH",
       body: { department_id: Number(value) },
     });
-    departmentSecretariesPage();
+    await usersPage("department_secretaries");
   } catch (err) {
     showError("Unable to change secretary department", err.message);
   }
@@ -1533,7 +1528,7 @@ async function toggleSecretary(userId, active) {
   if (!confirm(`${active ? "Activate" : "Deactivate"} this account?`)) return;
   try {
     await api(`/users/${userId}/active?active=${active}`, { method: "PATCH" });
-    departmentSecretariesPage();
+    await usersPage(accountTab);
   } catch (err) {
     showError("Unable to update account status", err.message);
   }
@@ -1561,24 +1556,137 @@ async function triageQueuePage() {
   renderRequestTable(triageRequests);
 }
 async function reportsPage() {
-  const s = await api("/reports/summary");
-  const now = new Date();
-  $("main-content").innerHTML =
-    `<div class="cards"><div class="card"><small>Total requests</small><strong>${s.total_requests}</strong></div>${Object.entries(
-      s.by_status,
-    )
-      .map(
-        ([k, v]) =>
-          `<div class="card"><small>${k.replaceAll("_", " ")}</small><strong>${v}</strong></div>`,
-      )
-      .join(
-        "",
-      )}</div><div class="detail-card"><h2>Monthly Accomplishment Report</h2><div class="toolbar report-controls"><select id="report-month">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === now.getMonth() + 1 ? "selected" : ""}>${new Date(2000, i, 1).toLocaleString("en", { month: "long" })}</option>`).join("")}</select><input id="report-year" type="number" value="${now.getFullYear()}"><div class="report-actions"><button class="primary" onclick="downloadReport('pdf')">Download PDF</button></div></div></div>`;
-}
-async function downloadReport() {
+  if (!monthlyReportPeriod) {
+    const now = new Date();
+    monthlyReportPeriod = { month: now.getMonth() + 1, year: now.getFullYear() };
+  }
+  const loadId = ++monthlyReportLoadId;
+  $("page-title").textContent = "Reports";
+  $("page-subtitle").textContent = "Review monthly maintenance activity and generate accomplishment reports.";
+  const monthOptions = Array.from({ length: 12 }, (_, index) => {
+    const month = index + 1;
+    return `<option value="${month}" ${month === monthlyReportPeriod.month ? "selected" : ""}>${new Date(2000, index, 1).toLocaleString("en", { month: "long" })}</option>`;
+  }).join("");
+  $("main-content").innerHTML = `<div class="report-period-toolbar"><div class="report-period-fields"><label>Month<select id="report-month">${monthOptions}</select></label><label>Year<input id="report-year" type="number" min="1" max="9999" step="1" value="${monthlyReportPeriod.year}" required></label></div><button class="primary report-download" id="download-mar"><i data-lucide="download" aria-hidden="true"></i><span>Download MAR</span></button></div><p class="report-period-error hidden" id="report-period-error" role="alert"></p><div id="report-content"><div class="report-loading" role="status">Loading monthly report data\u2026</div></div>`;
+  if (typeof window.lucide?.createIcons === "function") window.lucide.createIcons();
+  $("report-month").onchange = updateReportPeriod;
+  $("report-year").onchange = updateReportPeriod;
+  $("download-mar").onclick = downloadReport;
   try {
-    const month = $("report-month").value,
-      year = $("report-year").value;
+    monthlyReportRequests = await api("/requests");
+    if (loadId !== monthlyReportLoadId || currentPage !== "Reports") return;
+    renderMonthlyReportContent();
+  } catch (error) {
+    if (loadId !== monthlyReportLoadId || currentPage !== "Reports") return;
+    $("report-content").innerHTML = `<div class="empty card report-error" role="alert"><p>Unable to load report data: ${escapeHtml(error.message)}</p><button class="action" id="report-retry">Retry</button></div>`;
+    $("report-retry").onclick = reportsPage;
+  }
+}
+
+function updateReportPeriod() {
+  const month = Number($("report-month").value);
+  const year = Number($("report-year").value);
+  const yearInput = $("report-year");
+  const error = $("report-period-error");
+  if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 1 || year > 9999) {
+    error.textContent = "Choose a valid month and a year from 1 to 9999.";
+    error.classList.remove("hidden");
+    yearInput.setAttribute("aria-invalid", "true");
+    $("download-mar").disabled = true;
+    $("report-content").innerHTML = '<div class="report-table-empty" role="alert">Select a valid reporting period to view monthly activity.</div>';
+    return;
+  }
+  error.textContent = "";
+  error.classList.add("hidden");
+  yearInput.removeAttribute("aria-invalid");
+  $("download-mar").disabled = monthlyReportDownloadPending;
+  if (monthlyReportPeriod.month !== month || monthlyReportPeriod.year !== year) {
+    monthlyReportPeriod = { month, year };
+    monthlyReportPage = 1;
+  }
+  renderMonthlyReportContent();
+}
+
+const OPEN_REQUEST_STATUSES = new Set([
+  "submitted", "submitted_for_triage", "under_department_review",
+  "forwarded", "approved", "assigned", "in_progress", "awaiting_verification",
+]);
+
+function isInReportMonth(value, month, year) {
+  if (!value) return false;
+  const date = new Date(value);
+  return !Number.isNaN(date.getTime()) && date.getMonth() + 1 === month && date.getFullYear() === year;
+}
+
+function getMonthlyAccomplishments() {
+  const { month, year } = monthlyReportPeriod;
+  return monthlyReportRequests.flatMap((request) => {
+    if (request.status !== "resolved") return [];
+    const completedDates = (request.assignments || [])
+      .map((assignment) => assignment.completed_at ? new Date(assignment.completed_at) : null)
+      .filter((date) => date && !Number.isNaN(date.getTime()) && date.getMonth() + 1 === month && date.getFullYear() === year);
+    if (!completedDates.length) return [];
+    completedDates.sort((left, right) => right - left);
+    return [{ request, completedAt: completedDates[0] }];
+  }).sort((left, right) => right.completedAt - left.completedAt);
+}
+
+function renderMonthlyReportContent() {
+  const { month, year } = monthlyReportPeriod;
+  const submitted = monthlyReportRequests.filter((request) => isInReportMonth(request.created_at, month, year));
+  const resolved = submitted.filter((request) => request.status === "resolved").length;
+  const unresolved = submitted.filter((request) => OPEN_REQUEST_STATUSES.has(request.status)).length;
+  const eligible = resolved + unresolved;
+  const rate = eligible ? `${((resolved / eligible) * 100).toFixed(1)}%` : "\u2014";
+  const accomplishments = getMonthlyAccomplishments();
+  $("report-content").innerHTML = `<div class="report-summary-grid"><article class="report-summary-card"><span>Total Requests</span><strong>${submitted.length}</strong></article><article class="report-summary-card"><span>Resolved</span><strong>${resolved}</strong></article><article class="report-summary-card"><span>Unresolved</span><strong>${unresolved}</strong></article><article class="report-summary-card"><span>Resolution Rate</span><strong>${rate}</strong></article></div><section class="report-accomplishments"><div class="report-table-heading"><h2>Monthly Accomplishments <span id="report-accomplishment-count">${accomplishments.length}</span></h2><label>Search accomplishments<input id="report-search" type="search" value="${escapeHtml(monthlyReportSearch)}" placeholder="Request, description, location, or department"></label></div><div id="report-table-content"></div></section>`;
+  $("report-search").oninput = (event) => {
+    monthlyReportSearch = event.target.value;
+    monthlyReportPage = 1;
+    const cursor = event.target.selectionStart;
+    renderMonthlyAccomplishments(accomplishments);
+    $("report-search").focus();
+    $("report-search").setSelectionRange(cursor, cursor);
+  };
+  renderMonthlyAccomplishments(accomplishments);
+}
+
+function renderMonthlyAccomplishments(accomplishments = getMonthlyAccomplishments()) {
+  const query = monthlyReportSearch.trim().toLowerCase();
+  const filtered = accomplishments.filter(({ request }) =>
+    `${request.request_code || ""} ${request.description || ""} ${request.location || ""} ${request.responsible_department || ""}`.toLowerCase().includes(query),
+  );
+  const totalPages = Math.max(1, Math.ceil(filtered.length / 10));
+  monthlyReportPage = Math.min(monthlyReportPage, totalPages);
+  const start = (monthlyReportPage - 1) * 10;
+  const pageRows = filtered.slice(start, start + 10);
+  const contents = !accomplishments.length
+    ? '<div class="report-table-empty">No accomplishments recorded for this period.</div>'
+    : !filtered.length
+      ? '<div class="report-table-empty">No accomplishments match your search.</div>'
+      : `<div class="table-wrap report-table-wrap"><table><thead><tr><th>Request ID</th><th>Description</th><th>Location</th><th>Department</th><th>Assigned Personnel</th><th>Date Resolved</th></tr></thead><tbody>${pageRows.map(({ request, completedAt }) => {
+          const description = String(request.description || "");
+          const shortDescription = description.length > 150 ? `${description.slice(0, 150)}\u2026` : description || "\u2014";
+          const personnel = [...new Map((request.assignments || []).map((assignment) => [assignment.staff_profile_id, assignment.staff_name]).filter(([, name]) => name)).values()];
+          return `<tr><td class="report-request-id">${escapeHtml(request.request_code || "\u2014")}</td><td>${description.length > 150 ? `<details class="report-description"><summary>${escapeHtml(shortDescription)}</summary><p>${escapeHtml(description)}</p></details>` : escapeHtml(shortDescription)}</td><td>${escapeHtml(request.location || "\u2014")}</td><td>${escapeHtml(request.responsible_department || "\u2014")}</td><td>${escapeHtml(personnel.join(", ") || "\u2014")}</td><td>${escapeHtml(completedAt.toLocaleDateString())}</td></tr>`;
+        }).join("")}</tbody></table></div><div class="report-pagination"><span>Page ${monthlyReportPage} of ${totalPages}</span><div><button class="action" id="report-previous" ${monthlyReportPage <= 1 ? "disabled" : ""}>Previous</button><button class="action" id="report-next" ${monthlyReportPage >= totalPages ? "disabled" : ""}>Next</button></div></div>`;
+  $("report-table-content").innerHTML = contents;
+  if ($("report-previous")) $("report-previous").onclick = () => { monthlyReportPage -= 1; renderMonthlyAccomplishments(accomplishments); };
+  if ($("report-next")) $("report-next").onclick = () => { monthlyReportPage += 1; renderMonthlyAccomplishments(accomplishments); };
+}
+
+async function downloadReport() {
+  if (monthlyReportDownloadPending || !monthlyReportPeriod) return;
+  const month = monthlyReportPeriod.month;
+  const year = monthlyReportPeriod.year;
+  const button = $("download-mar");
+  if (!button) return;
+  monthlyReportDownloadPending = true;
+  button.disabled = true;
+  $("report-month").disabled = true;
+  $("report-year").disabled = true;
+  button.innerHTML = '<span>Generating MAR\u2026</span>';
+  try {
     const response = await fetch(
       `/reports/monthly.pdf?month=${month}&year=${year}`,
       { headers: { Authorization: `Bearer ${token}` } },
@@ -1589,13 +1697,23 @@ async function downloadReport() {
     }
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `evsu_report_${year}_${month}.pdf`;
-    a.click();
-    URL.revokeObjectURL(url);
-  } catch (e) {
-    showError("Unable to download report", readableError(e.message));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `evsu_report_${year}_${month}.pdf`;
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    showError("Unable to download MAR", readableError(error.message));
+  } finally {
+    monthlyReportDownloadPending = false;
+    if (button.isConnected) {
+      button.disabled = monthlyReportDownloadPending || !Number.isInteger(Number($("report-year")?.value)) || Number($("report-year")?.value) < 1 || Number($("report-year")?.value) > 9999;
+      $("report-month").disabled = false;
+      $("report-year").disabled = false;
+      button.innerHTML = '<i data-lucide="download" aria-hidden="true"></i><span>Download MAR</span>';
+      if (typeof window.lucide?.createIcons === "function") window.lucide.createIcons();
+    }
   }
 }
 function escapeHtml(value) {
@@ -1609,16 +1727,17 @@ function escapeHtml(value) {
 }
 Object.assign(window, {
   showPage, viewRequest, cancelRequest, unassignStaff, decision, verifyDone,
-  staffStatus, editDepartment, toggleDepartment, editLocation, toggleLocation,
+  staffStatus,
   secretaryDetails, decideSecretary, closeSecretaryDetails,
+  accountDetails,
   viewSecretaryRequests, changeSecretaryDepartment, toggleSecretary,
   departmentSecretariesPage, downloadReport,
 });
-const params = new URLSearchParams(location.search);
+const params = new URLSearchParams(location.hash.slice(1));
 if (params.has("google_token")) {
   token = params.get("google_token");
   localStorage.setItem("evsu_token", token);
-  history.replaceState({}, document.title, "/app");
+  history.replaceState({}, document.title, location.pathname + location.search);
 }
 if (token) loadApp();
 else location.replace("/");

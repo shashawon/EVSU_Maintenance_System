@@ -40,6 +40,16 @@ class CloseAccountInput(BaseModel):
     password: str | None = None
     confirmation: str
 
+
+def _active_maintenance_secretaries(db: Session):
+    return (
+        db.query(User)
+        .filter(User.role == "maintenance_secretary", User.is_active.is_(True))
+        .order_by(User.id)
+        .with_for_update()
+        .all()
+    )
+
 @router.get("/me")
 def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     profile = None
@@ -160,11 +170,11 @@ def close_account(
     ):
         raise HTTPException(400, "Password is incorrect")
     if user.role == "maintenance_secretary":
-        other_active_secretaries = db.query(User).filter(
-            User.role == "maintenance_secretary",
-            User.is_active.is_(True),
-            User.id != user.id,
-        ).count()
+        other_active_secretaries = [
+            secretary
+            for secretary in _active_maintenance_secretaries(db)
+            if secretary.id != user.id
+        ]
         if not other_active_secretaries:
             raise HTTPException(
                 400,
@@ -232,7 +242,7 @@ def close_account(
 @router.get("")
 def list_users(
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("maintenance_secretary", "department_secretary")),
+    user: User = Depends(require_roles("maintenance_secretary")),
 ):
     users = (
         db.query(User)
@@ -245,7 +255,9 @@ def list_users(
         staff_profile = db.query(MaintenanceStaffProfile).filter_by(user_id=u.id).first() if u.role == "maintenance_staff" else None
         result.append({"id": u.id, "name": f"{u.first_name} {u.last_name}", "email": u.email,
                        "role": u.role, "is_verified": u.is_verified, "is_active": u.is_active,
-                       "staff_profile_id": staff_profile.id if staff_profile else None})
+                       "staff_profile_id": staff_profile.id if staff_profile else None,
+                       "contact_number": staff_profile.contact_number if staff_profile else None,
+                       "specialization": staff_profile.specialization if staff_profile else None})
     return result
 
 @router.post("/staff")
@@ -290,11 +302,11 @@ def set_active(user_id: int, active: bool, db: Session = Depends(get_db),
     target = db.query(User).filter_by(id=user_id).first()
     if not target:
         raise HTTPException(404, "User not found")
+    if not active and target.id == admin.id:
+        raise HTTPException(409, "You cannot deactivate your own account here")
     if not active and target.role == "maintenance_secretary" and target.is_active:
-        active_admins = db.query(User).filter_by(
-            role="maintenance_secretary", is_active=True
-        ).count()
-        if active_admins <= 1:
+        active_admins = _active_maintenance_secretaries(db)
+        if len(active_admins) <= 1:
             raise HTTPException(
                 409,
                 "The only active Maintenance Secretary account cannot be deactivated.",

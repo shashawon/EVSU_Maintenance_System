@@ -80,29 +80,46 @@
           <form id="register-form" class="form tab-panel hidden">
             <h2>Create student account</h2>
             <div class="two">
-              <label>First name<input name="first_name" required /></label
-              ><label>Last name<input name="last_name" required /></label>
+              <label
+                >First name<input
+                  name="first_name"
+                  placeholder="Enter first name"
+                  required /></label
+              ><label
+                >Last name<input
+                  name="last_name"
+                  placeholder="Enter last name"
+                  required
+              /></label>
             </div>
-            <label
-              >EVSU Email<input
-                name="email"
-                type="email"
-                placeholder="firstname.lastname@evsu.edu.ph"
-                required /></label
-            ><label
-              >Password<input
-                name="password"
-                type="password"
-                minlength="8"
-                required
-            /></label>
             <div class="two">
-              <label>Student number<input name="student_number" /></label
+              <label
+                >EVSU Email<input
+                  name="email"
+                  type="email"
+                  placeholder="firstname.lastname@evsu.edu.ph"
+                  required
+              /></label>
+              <label
+                >Password<input
+                  name="password"
+                  type="password"
+                  placeholder="At least 8 characters"
+                  minlength="8"
+                  required
+              /></label>
+            </div>
+            <div class="two">
+              <label
+                >Student number<input
+                  name="student_number"
+                  placeholder="Enter student number"
+              /></label
               ><label
                 >Course<input name="course" placeholder="e.g BSIT"
               /></label>
             </div>
-            <label>Year level<select name="year_level" required>
+            <label class="register-span">Year level<select name="year_level" required>
                 <option value="" disabled selected>Select Year Level</option>
                 <option value="1st Year">1st Year</option>
                 <option value="2nd Year">2nd Year</option>
@@ -110,20 +127,27 @@
                 <option value="4th Year">4th Year</option>
               </select>
             </label>
-            <label class="policy-consent"
-              ><input type="checkbox" name="privacy_policy_accepted" required />
-              I have read and understood the
-              <a href="/privacy-notice" target="_blank" rel="noopener"
-                >Privacy Notice</a
-              >.</label
-            >
-            <label class="policy-consent"
-              ><input type="checkbox" name="terms_accepted" required /> I agree
-              to the
-              <a href="/terms" target="_blank" rel="noopener"
-                >Terms and Conditions</a
-              >.</label
-            ><button class="primary">Create Account</button>
+            <div class="register-consents">
+              <label class="policy-consent"
+                ><input
+                  type="checkbox"
+                  name="privacy_policy_accepted"
+                  required
+                />
+                I have read and understood the
+                <a href="/privacy-notice" target="_blank" rel="noopener"
+                  >Privacy Notice</a
+                >.</label
+              >
+              <label class="policy-consent"
+                ><input type="checkbox" name="terms_accepted" required /> I
+                agree to the
+                <a href="/terms" target="_blank" rel="noopener"
+                  >Terms and Conditions</a
+                >.</label
+              >
+            </div>
+            <button class="primary register-span">Create Account</button>
           </form>
           <form id="verify-form" class="form tab-panel hidden">
             <h2>Email verification</h2>

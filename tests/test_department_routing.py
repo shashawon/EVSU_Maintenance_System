@@ -198,7 +198,7 @@ class DepartmentRoutingTests(unittest.TestCase):
         secretary_view = request_dict(request, self.secretary_a)
         student_view = request_dict(request, self.student)
 
-        self.assertEqual(secretary_view["submitted_by"], self.student.id)
+        self.assertIsNone(secretary_view["submitted_by"])
         self.assertEqual(secretary_view["submitter"], "Anonymous Student")
         self.assertIsNone(secretary_view["submitter_email"])
         self.assertIsNone(secretary_view["student_number"])
