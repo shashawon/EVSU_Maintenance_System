@@ -8,5 +8,7 @@ uvicorn
 SQLAlchemy>=2.0,<3
 psycopg2-binary
 python-dotenv
-passlib==1.7.4
 bcrypt==4.0.1
+Jinja2
+playwright
+tzdata

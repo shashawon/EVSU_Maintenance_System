@@ -2,7 +2,6 @@
 
 import os
 
-from passlib.context import CryptContext
 from sqlalchemy import inspect, select
 from sqlalchemy.dialects.postgresql import insert
 
@@ -11,9 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import DATABASE_URL, V2_DATABASE_NAME
 from app.models import Base, Location, User
-
-
-PASSWORD_CONTEXT = CryptContext(schemes=["bcrypt"], deprecated="auto")
+from app.security import hash_password
 
 LOCATIONS = (
     "Administration Building",
@@ -69,7 +66,7 @@ def bootstrap_admin(session: Session) -> str:
         User(
             full_name=full_name,
             email=email,
-            password_hash=PASSWORD_CONTEXT.hash(password),
+            password_hash=hash_password(password),
             role="maintenance_secretary",
             department_id=None,
             is_verified=True,

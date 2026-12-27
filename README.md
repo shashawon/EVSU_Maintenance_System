@@ -8,6 +8,7 @@ FastAPI serves authentication, account administration, personnel, departments, l
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 .\.venv\Scripts\python.exe -m uvicorn app.main:app
 ```
@@ -111,6 +112,22 @@ Approved or ongoing work can go `on_hold` and return to approved or in progress.
 Completed and rejected requests are closed. Only completion sets the actual time.
 Pass null for `estimated_completion_date` to clear an estimate. Admin remarks
 stay internal. Owners can see the status timeline and photos.
+
+## Monthly reports
+
+Maintenance Secretaries can use the following endpoints with a bearer token.
+
+- `GET /reports/summary?month=12&year=2026` counts submissions by creation
+  month and current status. The separate completion count and accomplishment
+  rows include all work actually finished that month, even if submitted earlier.
+- `GET /reports/monthly.pdf?month=12&year=2026` downloads the EVSU Monthly
+  Accomplishment Report. Playwright uses its Chromium build and falls back to
+  installed Chrome if the executable is missing.
+
+Both use Asia/Manila midnight boundaries. Each completed request appears once
+with all assigned personnel, including those later deactivated. Anonymous
+entries omit reporter details and free text. The requestor signature stays
+blank for signing. The V1 archive under reference/ is outside the runtime.
 
 ## Database setup
 
