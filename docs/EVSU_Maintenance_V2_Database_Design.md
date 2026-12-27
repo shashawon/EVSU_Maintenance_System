@@ -6,7 +6,7 @@
 
 ```mermaid
 erDiagram
-    DEPARTMENTS o|--o{ USERS : belongs_to
+    DEPARTMENTS o|--o{ USERS : includes
     USERS o|--o{ REQUESTS : submits
     LOCATIONS o|--o{ REQUESTS : identifies
     REQUESTS ||--o{ ASSIGNMENTS : has
@@ -14,13 +14,17 @@ erDiagram
     REQUESTS ||--o{ REQUEST_UPDATES : records
     USERS ||--o{ REQUEST_UPDATES : writes
     REQUESTS ||--o{ ATTACHMENTS : has
-    USERS ||--o{ VERIFICATION_CODES : receives
+    USERS ||--o{ VERIFICATION_CODES : receives_by_email
     USERS ||--o{ AUDIT_LOGS : performs
 ```
 
 ## Data dictionary
 
-PK = primary key; FK = foreign key; UQ = unique; NN = not null; optional fields may be null. All IDs are integer identity columns.
+PK means primary key, FK means foreign key, UQ means unique and NN means not null.
+All IDs are integer identity columns. Optional describes SQL nullability. Both
+submission routes require specific location details even when a location is selected.
+See the [approved PostgreSQL definitions](EVSU_Maintenance_V2_Schema.sql) and
+[SQLAlchemy mappings](../app/models.py) for defaults, indexes and checks.
 
 | Table | Fields and types |
 |---|---|
@@ -56,4 +60,13 @@ PK = primary key; FK = foreign key; UQ = unique; NN = not null; optional fields 
 
 ## Implementation notes and scope
 
-This is an agreed schema blueprint with physical SQL. The SQL is for a fresh database only; no DROP statements and no migration or V1 data import. It has not been executed against PostgreSQL. Application code, database creation, deployment, and migration remain later steps. Small implementation choices: 128-bit tracking token, boolean activation for registration approval, unique location label, and simple text CHECK constraints instead of separate lookup tables.
+Use the [setup guide](../README.md#database-setup) to initialize a fresh V2
+database from the ORM. The SQL file describes the same ten tables and is not a
+migration. Setup seeds the twelve [predefined locations](../README.md#predefined-locations).
+There is no V1 import.
+
+The initial receipt uses requests.created_at. Assignment removal deletes only
+the current request/personnel link. The corresponding request_updates entry
+retains the actor, timestamp, name and personnel ID. Monthly reports group
+submissions by created_at and accomplishments by completed_at in Asia/Manila.
+The verification email references users.email. Other foreign keys reference IDs.

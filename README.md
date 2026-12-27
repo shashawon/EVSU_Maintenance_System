@@ -1,7 +1,14 @@
 # EVSU Maintenance System V2
 
 Open this directory as the project root. Python 3.10 or newer is required.
-FastAPI serves authentication, account administration, personnel, departments, locations and maintenance requests.
+FastAPI serves the public site, secretary portals, V2 API and monthly reports.
+Use the repository root containing `app/main.py`. The archived V1 files under
+`reference/v1` are excluded from application imports and V2 test discovery.
+
+See the [ERD](docs/EVSU_Maintenance_V2_Database_Design.md#entity-relationship-diagram),
+[data dictionary](docs/EVSU_Maintenance_V2_Database_Design.md#data-dictionary),
+[approved SQL](docs/EVSU_Maintenance_V2_Schema.sql) and
+[verification record](docs/VERIFICATION.md).
 
 ## Run locally in PowerShell
 
@@ -10,12 +17,28 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m playwright install chromium
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
+```
+
+Use the existing environment's Python path instead if you already have a
+`venv` directory. Complete [database setup](#database-setup) and configure
+[authentication](#authentication) before using the portals. Then start FastAPI.
+
+```powershell
 .\.venv\Scripts\python.exe -m uvicorn app.main:app
 ```
 
-Open http://127.0.0.1:8000/api/health to check the process and /docs for API inputs.
+Open http://127.0.0.1:8000/ for the campus maintenance portal. Report an Issue
+and Track Request work without signing in. Secretary Sign In opens the portal
+for the authenticated role. The session token stays in the current browser tab.
+Use /api/health to check the process and /docs for API inputs.
 Startup and the tests work without PostgreSQL or credentials. Auth tests use
 in-memory SQLite and mock email delivery. Health does not check PostgreSQL.
+
+Run the separate browser workflow test with
+`.\.venv\Scripts\python.exe -m unittest discover -s tests -p browser_flows.py`.
+It starts a temporary loopback server, uses isolated fixtures and generates
+a sample MAR download through Playwright.
 
 ## Authentication
 
@@ -135,16 +158,34 @@ Review the [design](docs/EVSU_Maintenance_V2_Database_Design.md) and
 [approved SQL](docs/EVSU_Maintenance_V2_Schema.sql). The setup script creates
 the schema from SQLAlchemy metadata. Running the SQL separately is unnecessary.
 
-Only after provisioning a fresh empty PostgreSQL database named
-`evsu_maintenance_v2`, copy `.env.example` to `.env` and fill in the connection
-settings for that database. Environment variables take precedence. Configure
-all three bootstrap values to create a verified active maintenance secretary
-during initialization. Leave them blank to skip creation.
+1. In PostgreSQL, create a fresh empty database named `evsu_maintenance_v2`
+   owned by a dedicated V2 role with permission to create tables in public.
+   Keep the V1 server settings, database and uploads separate.
+2. Set `V2_DB_HOST`, `V2_DB_PORT`, `V2_DB_USER` and `V2_DB_PASSWORD` in the
+   local ignored `.env`. Process environment variables take precedence.
+3. Before first initialization, set all three `V2_BOOTSTRAP_ADMIN_*` values.
+   Use a valid email address, full name and strong password within bcrypt's
+   72-byte limit. Missing values skip admin creation. Setup does not bootstrap
+   on reruns, so check these settings before initializing an empty database.
 
 Run `.\.venv\Scripts\python.exe setup_database.py`. Setup verifies the
 connected database name. On an empty database it creates tables, locations and
 the optional admin in one transaction. Remove bootstrap credentials afterward.
 On reruns, setup checks the V2 table and column names and inserts only missing predefined locations. Existing IDs and inactive flags are preserved. It skips admin bootstrap and schema creation. Startup never creates accounts or resets passwords.
+
+After startup, sign in as the Maintenance Secretary and add departments in
+Campus management before inviting secretaries. Add workers in Personnel.
+
+## Known limitations
+
+- Health checks confirm application availability without testing database or SMTP access.
+- The signup email format is limited to two alphabetic names separated by a dot.
+- Public tracking codes are bearer credentials. Lost anonymous codes cannot
+  be recovered through an account. Free text and photos may contain identifying
+  details despite the warning. Photos are validated but metadata is not stripped.
+- Rate limits are per process. Dashboard lists load all result pages.
+- Setup compares existing table and column names only. It does not repair schema drift.
+  See the [verification record](docs/VERIFICATION.md) for untested deployment scenarios.
 
 ## Portability
 

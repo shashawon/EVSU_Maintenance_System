@@ -1,8 +1,11 @@
 """Application startup performs no database operations."""
 
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app import accounts, auth, directory, reports, requests
 
@@ -13,6 +16,13 @@ app.include_router(requests.router)
 app.include_router(directory.router)
 app.include_router(reports.router)
 app.get("/locations", tags=["Locations"])(requests.active_locations)
+static = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=static), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def home():
+    return FileResponse(static / "index.html")
 
 
 @app.exception_handler(RequestValidationError)
