@@ -1,9 +1,10 @@
-venv/
-.venv/
-__pycache__/
-*.pyc
 .env
-.env copy.example
+.env.*
+!.env.example
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
 uploads/*
 !uploads/.gitkeep
-.pytest_cache/

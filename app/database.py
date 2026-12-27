@@ -1,23 +1,12 @@
-import os
-from dotenv import load_dotenv
+"""Runtime database connection for the isolated V2 database only."""
+
+from app.config import DATABASE_URL
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, declarative_base
-from sqlalchemy.engine import URL
+from sqlalchemy.orm import sessionmaker
 
-load_dotenv()
-
-DATABASE_URL = URL.create(
-    "postgresql+psycopg2",
-    username=os.getenv("DB_USER", "postgres"),
-    password=os.getenv("DB_PASSWORD", ""),
-    host=os.getenv("DB_HOST", "localhost"),
-    port=int(os.getenv("DB_PORT", "5432")),
-    database=os.getenv("DB_NAME", "evsu_maintenance_db"),
-)
-
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+engine = create_engine(DATABASE_URL, pool_pre_ping=True, hide_parameters=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-Base = declarative_base()
+
 
 def get_db():
     db = SessionLocal()

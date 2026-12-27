@@ -1,222 +1,136 @@
-# EVSU Maintenance System
+# EVSU Maintenance System V2
 
-A beginner-friendly campus maintenance request management system using:
+Open this directory as the project root. Python 3.10 or newer is required.
+FastAPI serves authentication, account administration, personnel, departments, locations and maintenance requests.
 
-- Python + FastAPI
-- HTML, CSS, JavaScript
-- PostgreSQL + SQLAlchemy
-- Email verification codes
-- Optional Google OAuth
-- Role-based access for Student, Department Secretary, Maintenance Secretary, and Maintenance Staff
-- Request tracking, assignments, notifications, photo uploads, PDF reports, and maintenance history
-
-## 1. Requirements
-
-Install Python 3.10+, PostgreSQL, pgAdmin 4, and VS Code.
-
-## 2. Create the database
-
-In pgAdmin, create a database named:
-
-`evsu_maintenance_db`
-
-## 3. Setup
-
-Open this project folder in VS Code.
-
-PowerShell:
+## Run locally in PowerShell
 
 ```powershell
-python -m venv venv
-.\venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python -m playwright install chromium
-Copy-Item .env.example .env
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m uvicorn app.main:app
 ```
 
-Edit `.env` and set your PostgreSQL password. Change the bootstrap account password before using the system.
+Open http://127.0.0.1:8000/api/health to check the process and /docs for API inputs.
+Startup and the tests work without PostgreSQL or credentials. Auth tests use
+in-memory SQLite and mock email delivery. Health does not check PostgreSQL.
 
-## 4. Run
+## Authentication
 
-For an existing database, apply the non-destructive routing migration before
-starting the updated application:
+Set V2_SECRET_KEY to a private random value of at least 32 characters in the
+local .env. Set V2_SMTP_HOST, V2_SMTP_PORT and V2_SMTP_FROM for STARTTLS
+delivery, plus V2_SMTP_USER and V2_SMTP_PASSWORD if the server requires login.
+Configure an initial admin during setup. Signup requires an existing active department.
 
-```powershell
-psql -U postgres -d evsu_maintenance_db -f migrations/001_department_routing.sql
-psql -U postgres -d evsu_maintenance_db -f migrations/002_notification_management.sql
-psql -U postgres -d evsu_maintenance_db -f migrations/003_user_profile_settings.sql
-psql -U postgres -d evsu_maintenance_db -f migrations/004_policy_acceptance.sql
-```
+| Method and path | Purpose |
+| --- | --- |
+| GET /auth/departments | List active department choices |
+| POST /auth/register | Submit full_name, department_id, firstname.lastname@evsu.edu.ph email and password as JSON |
+| POST /auth/verify | Confirm email and six-digit code, then await approval |
+| POST /auth/resend | Request another signup code by email |
+| POST /auth/login | Exchange email and password for an eight-hour bearer token |
+| POST /auth/forgot-password | Request a reset code by email |
+| POST /auth/reset-password | Submit email, code and new_password. Previous tokens expire immediately |
+| GET /accounts/me | Read your account with an Authorization Bearer token |
+| GET /accounts | List accounts and departments as an administrator |
+| PATCH /accounts/{user_id}/activation | Admin sets is_active to true for approval or reactivation, false for deactivation |
 
-Alternatively, open migrations 001 through 004 in pgAdmin and run them in order
-against `evsu_maintenance_db`. The migrations add tables, columns, foreign keys,
-and indexes. They preserve old text-based department and location values; they
-do not guess mappings for existing requests or secretary accounts. Configure
-those assignments in the admin screens after migration. Application startup
-also idempotently adds the profile and policy-acceptance columns, the
-notification request/deletion columns, and ensures the request foreign key
-uses `ON DELETE CASCADE`. Explicit migrations remain the recommended schema
-upgrade path for deployments.
+New passwords must contain at least eight characters and fit in 72 UTF-8 bytes.
+Codes expire after ten minutes or five failed attempts. Resend waits 60 seconds.
+Each auth POST allows ten requests per client IP and path per minute per process.
+Counters reset on restart and are independent across workers. Shared IPs share limits.
+The database enforces account state on each authenticated request.
 
-New databases can be initialized with the existing startup table creation.
-`Base.metadata.create_all()` does not replace the migration for an existing
-database because it does not add columns to tables that already exist.
+## Personnel, departments and assignments
 
-Start the application:
+Only Maintenance Secretaries can use the following endpoints.
 
-```powershell
-uvicorn app.main:app --reload
-```
+| Endpoint | Operations |
+| --- | --- |
+| /personnel | GET all records or POST a new record with `full_name` |
+| /personnel/{id} | GET a record or PATCH `full_name` or `is_active` |
+| /departments | GET all records or POST a new record with `name` |
+| /departments/{id} | GET a record or PATCH `name` or `is_active` |
+| /requests/admin/{id}/assignments/{personnel_id} | POST to assign or DELETE to remove |
 
-Open:
+Set `is_active` to false to deactivate or true to reactivate. Deactivation
+preserves existing references. Department names are unique across active and
+inactive records, ignoring case and repeated whitespace. Signup lists only
+active departments. Several active workers can be assigned once each to an
+approved, on_hold or in_progress request. Each addition or removal creates a
+history entry and preserves status. Inactive workers can still be removed.
 
-- Sign in and registration: http://127.0.0.1:8000
-- Authenticated app: http://127.0.0.1:8000/app
-- API documentation: http://127.0.0.1:8000/docs
-- Health check: http://127.0.0.1:8000/api/health
+## Predefined locations
 
-The first startup creates the database tables and a bootstrap Maintenance Secretary account using the values in `.env`.
+Anyone can retrieve active location IDs and names via `GET /locations`.
+There are no location editing endpoints or department links. Setup seeds
+the following Main Campus (Don Felipe) choices.
 
-## Department routing setup and manual checks
+- Administration Building
+- Registrar & Student Services
+- Computer Studies / IT Building
+- Engineering & Technology Buildings
+- Education, Arts & Sciences Buildings
+- Business, Entrepreneurship & Hospitality Buildings
+- Campus Library / LRC
+- Clinic / Health Services Unit
+- Covered Court / Gymnasium
+- AVR / Multi-Purpose Hall
+- Campus Canteen, Grounds & Utilities
 
-After signing in as the Maintenance Secretary, add departments and campus
-locations from **Departments** and **Locations**. Assign each location its
-responsible department; leave it unmapped when it should go to triage. These
-are configurable records, not hardcoded campus data. For local test data, you
-can create departments such as "Department of Computer Studies" and
-"Engineering", with locations such as "IT Building" and "Engineering Building".
+The twelfth choice is Luna Campus. Other / Unlisted has no database row.
 
-Create a Department Secretary from **Users**. The secretary must sign in and
-submit a department assignment. Approve it from **Department Secretaries**.
-Students must confirm their academic department on their first request; this
-academic department is separate from the location's responsible department.
+## Maintenance requests
 
-Check the full workflow with four accounts:
+Send multipart form data with `request_type`, `description`, `photo` and nonblank `location_details`.
+Include specific details such as “Second floor, Computer Laboratory 2” even for a predefined location. Select an active `location_id` from `GET /locations` or omit it for Other / Unlisted (stored as NULL).
+Use JPG, JPEG, PNG or WEBP up to 5 MiB. Do not include identifying details in
+text or photos. Every accepted submission enters the central MESO queue as pending.
 
-1. **Student:** confirm an academic department, submit against a mapped
-   location, and verify that the request is assigned to its approved secretary.
-2. **Department Secretary:** submit an assignment and confirm requests are
-   unavailable until approval; review only requests routed to their department.
-3. **Maintenance Secretary:** approve/reject assignments, configure departments
-   and locations, review triage requests, forward requests, and manage the
-   maintenance decision/staff workflow.
-4. **Maintenance Staff:** verify only assigned requests appear, update work,
-   and submit completion for verification.
+| Method and path | Access and purpose |
+| --- | --- |
+| GET /requests/options | Public categories, active locations and privacy notice |
+| POST /requests/public | Anonymous submission, even if a token is supplied |
+| POST /requests/track | Public JSON lookup by full secret `request_code` |
+| POST /requests/mine | Department Secretary submission |
+| GET /requests/mine and /requests/mine/{id} | Secretary's own requests and details |
+| GET /requests/admin and /requests/admin/{id} | Admin queue, evidence references, assigned personnel IDs and internal history |
+| PATCH /requests/admin/{id} | Admin JSON update of status, resources, estimate or remarks |
+| POST /requests/admin/{id}/progress | Admin multipart progress photo with remarks |
+| GET /requests/attachments/{id} | Admin or submitting secretary only |
 
-Also submit a request using **Other / unlisted** and verify that it enters
-`submitted_for_triage`. A mapped location without an active, approved secretary
-also enters triage. The Maintenance Secretary can select a department and
-forward it to that department's approved secretary.
+Keep the returned WRF code private. Tracking omits free text, identities, history
+and evidence. Submission and tracking share the same rate limit policy as login,
+with separate counters by endpoint. List endpoints accept offset and limit.
 
-Default bootstrap email and password are in `.env.example`. Change them immediately. The bootstrap account is a local development convenience; do not use a predictable password in production.
+Review possible duplicates or spam manually. Reject pending requests with
+`status` set to `rejected` and a nonblank `rejection_reason`, or mark them
+`approved`. Approved work can start (`in_progress`) and then finish (`completed`).
+Approved or ongoing work can go `on_hold` and return to approved or in progress.
+Completed and rejected requests are closed. Only completion sets the actual time.
+Pass null for `estimated_completion_date` to clear an estimate. Admin remarks
+stay internal. Owners can see the status timeline and photos.
 
-## 5. First-time login
+## Database setup
 
-Use the bootstrap Maintenance Secretary credentials configured in `.env`.
+Review the [design](docs/EVSU_Maintenance_V2_Database_Design.md) and
+[approved SQL](docs/EVSU_Maintenance_V2_Schema.sql). The setup script creates
+the schema from SQLAlchemy metadata. Running the SQL separately is unnecessary.
 
-From the Maintenance Secretary dashboard > Users, create:
-- Department Secretary accounts
-- Maintenance Staff accounts
+Only after provisioning a fresh empty PostgreSQL database named
+`evsu_maintenance_v2`, copy `.env.example` to `.env` and fill in the connection
+settings for that database. Environment variables take precedence. Configure
+all three bootstrap values to create a verified active maintenance secretary
+during initialization. Leave them blank to skip creation.
 
-Students create their own accounts through Student Sign Up. They must verify their email before signing in.
+Run `.\.venv\Scripts\python.exe setup_database.py`. Setup verifies the
+connected database name. On an empty database it creates tables, locations and
+the optional admin in one transaction. Remove bootstrap credentials afterward.
+On reruns, setup checks the V2 table and column names and inserts only missing predefined locations. Existing IDs and inactive flags are preserved. It skips admin bootstrap and schema creation. Startup never creates accounts or resets passwords.
 
-## 6. Email verification
+## Portability
 
-If SMTP is configured in `.env`, the four-digit code is sent by email. If SMTP is not configured, the code is printed in the terminal running Uvicorn. This is intended for local development only.
-
-Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, and SMTP_FROM for email delivery.
-Set `PUBLIC_BASE_URL` to the public application origin when deploying outside
-local development; verification emails link to the Privacy Notice and Terms,
-and password reset emails link to the reset page.
-
-## 7. Google OAuth (optional)
-
-Create OAuth credentials in Google Cloud Console. Add:
-- GOOGLE_CLIENT_ID
-- GOOGLE_CLIENT_SECRET
-- GOOGLE_REDIRECT_URI=http://127.0.0.1:8000/auth/google/callback
-
-Add the exact redirect URI to your Google OAuth client configuration. Google sign-in only accepts verified EVSU institutional email addresses matching firstname.lastname@evsu.edu.ph.
-
-## 8. Important development notes
-
-- The `.env` file contains secrets. Never commit it or share it.
-- Use HTTPS, a strong SECRET_KEY, secure cookie settings, rate limiting, and proper backup procedures before production deployment.
-- This is a local development foundation, not a production-audited application.
-- `Base.metadata.create_all()` creates missing tables. Use Alembic migrations for future schema changes.
-- Staff account creation is restricted to the Maintenance Secretary.
-- Student accounts cannot select their own role.
-- Maintenance Secretary can approve/reject, assign staff, and verify completion.
-- Staff can update assigned requests and submit completion for verification.
-- Department Secretaries can submit requests and forward reviewed requests.
-
-## 9. API overview
-
-Authentication:
-- POST `/auth/register`
-- POST `/auth/verify`
-- POST `/auth/resend-code`
-- POST `/auth/login`
-- POST `/auth/forgot-password`
-- POST `/auth/reset-password`
-- POST `/auth/google/complete-registration` (new Google accounts after policy acceptance)
-- GET `/auth/google`
-- GET `/auth/google/callback`
-
-Users:
-- GET `/users/me`
-- GET `/users` (Maintenance Secretary)
-- POST `/users/staff` (Maintenance Secretary)
-- PATCH `/users/{user_id}/active` (Maintenance Secretary)
-
-Requests:
-- GET `/requests`
-- POST `/requests`
-- GET `/requests/{request_id}`
-- POST `/requests/{request_id}/department-review`
-- POST `/requests/{request_id}/decision`
-- POST `/requests/{request_id}/assign`
-- POST `/requests/{request_id}/staff-update`
-- POST `/requests/{request_id}/verify-completion`
-- POST `/requests/{request_id}/upload`
-
-Notifications:
-- GET `/notifications`
-- GET `/notifications/unread-count`
-- POST `/notifications/{notification_id}/read`
-- POST `/notifications/read-all`
-- DELETE `/notifications/read` (soft-delete read notifications)
-- POST `/notifications/restore` (restore recently cleared notifications)
-
-Reports:
-- GET `/reports/summary`
-- GET `/reports/monthly.pdf?month=12&year=2026`
-
-The monthly PDF is rendered from a Jinja2 HTML template by Playwright using the prepared report data from `app/services/report_service.py`, including resolved requests completed in the selected month, formatted work descriptions, locations, and signature details. Install the Playwright Chromium browser once with the command above before generating PDFs.
-The PDF template uses A4 portrait sizing and embeds the EVSU letterhead and footer artwork.
-
-Policy and account pages:
-- `/privacy-notice`
-- `/terms`
-- `/complete-registration` (new Google registrations only)
-- `/reset-password`
-
-New manual and Google registrations must accept Privacy Notice version 1.0 and
-Terms version 1.0. Acceptance versions and timestamp are stored on the user
-record. Accounts newly created by a Maintenance Secretary require both policy
-acceptances on first sign-in. Existing accounts are not prompted. The sign-in,
-application shell, legal pages, and password reset are separate documents;
-application sidebar destinations can be opened directly by URL. Before
-production, replace policy placeholders (effective dates, retention periods,
-DPO and support contacts) and obtain EVSU review.
-
-## 10. Workflow
-
-1. Student submits a request.
-2. Department Secretary reviews and records budget/material availability, then forwards it.
-3. Maintenance Secretary approves or rejects it.
-4. Maintenance Secretary assigns a Maintenance Staff member.
-5. Staff acknowledges and updates work progress.
-6. Staff submits completion for verification.
-7. Maintenance Secretary verifies completion or returns it for rework.
-8. Request is resolved and remains in maintenance history.
+Copy this entire project directory including hidden templates and the uploads
+placeholder. Recreate the virtual environment and local settings at the destination.
+Keep credentials and uploaded files private. Uploads are not served by FastAPI.

@@ -1,49 +1,75 @@
-import os, re
+import hmac
+import os
 from datetime import datetime, timedelta, timezone
+
+import bcrypt
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import jwt, JWTError
-from passlib.context import CryptContext
-from fastapi import HTTPException, Depends
-from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
+
 from app.database import get_db
-from app.models.models import User
+from app.models import User
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
-SECRET_KEY = os.getenv("SECRET_KEY")
-if not SECRET_KEY or len(SECRET_KEY) < 32 or SECRET_KEY == "development-only-change-this-secret":
-    raise RuntimeError("Set a SECRET_KEY of at least 32 characters before starting the application")
-ALGORITHM = "HS256"
+ADMIN = "maintenance_secretary"
+SECRETARY = "department_secretary"
+bearer = HTTPBearer(auto_error=False)
 
-def hash_password(password: str) -> str:
-    return pwd_context.hash(password)
 
-def verify_password(password: str, hashed: str) -> bool:
-    return pwd_context.verify(password, hashed)
+def signing_key():
+    key = os.getenv("V2_SECRET_KEY", "")
+    if len(key.strip()) < 32:
+        raise HTTPException(503, "Authentication key is not configured")
+    return key
 
-def valid_evsu_email(email: str) -> bool:
-    return bool(re.fullmatch(r"[a-zA-Z]+\.[a-zA-Z]+@evsu\.edu\.ph", email.strip(), re.I))
 
-def create_access_token(user: User):
-    expire = datetime.now(timezone.utc) + timedelta(minutes=int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "480")))
-    payload = {"sub": str(user.id), "role": user.role, "exp": expire}
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+def hash_password(password: str):
+    raw = password.encode()
+    if len(raw) > 72:
+        raise ValueError("Password exceeds bcrypt limit")
+    return bcrypt.hashpw(raw, bcrypt.gensalt()).decode()
 
-def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
-    error = HTTPException(status_code=401, detail="Invalid or expired authentication token")
+
+def password_tag(user, key):
+    # A password reset invalidates outstanding tokens without another DB column.
+    return hmac.digest(key.encode(), user.password_hash.encode(), "sha256").hex()
+
+
+def create_access_token(user):
+    key = signing_key()
+    return jwt.encode({
+        "sub": str(user.id),
+        "role": user.role,
+        "pwd": password_tag(user, key),
+        "exp": datetime.now(timezone.utc) + timedelta(hours=8),
+    }, key, algorithm="HS256")
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: Session = Depends(get_db),
+):
+    denied = HTTPException(401, "Invalid or expired token", headers={"WWW-Authenticate": "Bearer"})
+    if not credentials:
+        raise denied
+    key = signing_key()
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        user_id = int(payload.get("sub"))
-    except (JWTError, TypeError, ValueError):
-        raise error
-    user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
-    if not user:
-        raise error
+        claims = jwt.decode(credentials.credentials, key, algorithms=["HS256"],
+                            options={"require_exp": True, "require_sub": True})
+        user_id = int(claims["sub"])
+    except (JWTError, ValueError, TypeError, OverflowError):
+        raise denied from None
+    user = db.get(User, user_id)
+    if (not user or not user.is_verified or not user.is_active
+            or user.role not in (ADMIN, SECRETARY) or user.role != claims.get("role")
+            or not hmac.compare_digest(password_tag(user, key), claims.get("pwd", ""))):
+        raise denied
     return user
 
+
 def require_roles(*roles):
-    def checker(user: User = Depends(get_current_user)):
+    def check(user: User = Depends(get_current_user)):
         if user.role not in roles:
-            raise HTTPException(status_code=403, detail="You do not have permission to perform this action")
+            raise HTTPException(403, "Insufficient permissions")
         return user
-    return checker
+    return check
