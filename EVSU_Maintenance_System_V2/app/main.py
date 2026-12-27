@@ -1,8 +1,25 @@
 """Application startup performs no database operations."""
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app import accounts, auth, directory, requests
 
 app = FastAPI(title="EVSU Maintenance System V2", version="2.0.0")
+app.include_router(auth.router)
+app.include_router(accounts.router)
+app.include_router(requests.router)
+app.include_router(directory.router)
+app.get("/locations", tags=["Locations"])(requests.active_locations)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request, error):
+    # Default validation details may include passwords or verification codes.
+    return JSONResponse(status_code=422, content={
+        "detail": [{"loc": item["loc"], "msg": item["msg"]} for item in error.errors()]
+    })
 
 
 @app.get("/api/health")

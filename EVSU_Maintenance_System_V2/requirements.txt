@@ -1,4 +1,9 @@
-fastapi
+fastapi>=0.114
+python-multipart
+Pillow
+pydantic[email]>=2
+python-jose[cryptography]>=3.5
+httpx>=0.27,<1
 uvicorn
 SQLAlchemy>=2.0,<3
 psycopg2-binary
