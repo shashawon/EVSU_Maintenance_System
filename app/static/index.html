@@ -10,6 +10,14 @@
   <script type="module" src="/static/main.js"></script>
 </head>
 <body>
+  <div id="loading-screen" role="status" aria-live="polite">
+    <img src="/static/assets/evsu-logo.png" alt="" width="80" height="80">
+    <strong>EVSU Maintenance System</strong>
+    <div class="loading-track" aria-hidden="true"></div>
+    <span>Loading…</span>
+    <a href="./" class="loading-retry">Taking too long? Reload</a>
+  </div>
+  <noscript><style>#loading-screen { display:none }</style></noscript>
   <header class="topbar">
     <a class="brand" href="#home"><img class="seal" src="/static/assets/evsu-logo.png" alt=""><span>EVSU Maintenance System</span></a>
     <a id="sign-in" href="#login" hidden>Secretary Sign In</a>

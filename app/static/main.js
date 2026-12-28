@@ -4,6 +4,7 @@ import {openReport,showStatus,openAccount,openPolicy} from './modals.js'
 import {portal,shell,base} from './portal.js'
 
 const view=document.querySelector('#view')
+const loading=document.querySelector('#loading-screen')
 const accountTitles={
   login:'Secretary Sign In', register:'Department Secretary signup',
   verify:'Verify email', forgot:'Forgot password?', reset:'Reset password'
@@ -47,10 +48,30 @@ async function loadPhoto(link) {
 
 async function render() {
   const turn=++version
+  loading.hidden=false
+  view.setAttribute('aria-busy','true')
+  try {
+    await renderPage(turn)
+  } finally {
+    if(turn===version) {
+      loading.hidden=true
+      loading.classList.add('transition')
+      view.removeAttribute('aria-busy')
+      view.inert=false
+    }
+  }
+}
+
+async function renderPage(turn) {
   urls.splice(0).forEach(url=>URL.revokeObjectURL(url))
   const [page,arg]=(location.hash.slice(1)||'home').split('/')
   const outside=publicRoutes.includes(page)
   const accountPage=Object.hasOwn(accountTitles,page)
+  if(!outside) {
+    view.querySelector('dialog')?.remove()
+    view.querySelector('.content .notice[role=status]')?.remove()
+  }
+  view.inert=!outside
   if(!accountPage) address=''
   document.body.classList.toggle('homepage',outside)
   document.querySelector('#sign-in').hidden=!outside||Boolean(signed())
@@ -60,12 +81,18 @@ async function render() {
     view.querySelector('dialog')?.remove()
     return openPolicy(view,page)
   }
-  view.innerHTML='<p role="status">Loading…</p>'
   const message=notice?`<p class="notice" role="status">${esc(notice)}</p>`:''
   notice=''
   try {
     let html
-    if(outside) html=landing()
+    if(outside) {
+      html=landing()
+      if(turn===1 && page==='home') {
+        const hero=new Image()
+        hero.src='/static/assets/EVSU_background.png'
+        await Promise.race([hero.decode().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,2000))])
+      }
+    }
     else {
       if(!signed()) return go('login','Sign in to continue.')
       const account=await api('/accounts/me')

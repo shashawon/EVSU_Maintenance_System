@@ -19,6 +19,39 @@ body {
     Arial,
     sans-serif;
 }
+#loading-screen {
+  position:fixed;
+  inset:0;
+  z-index:20;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:14px;
+  padding:20px;
+  text-align:center;
+  color:#69001d;
+  background:radial-gradient(circle at center,#fff 20%,#faf4f3);
+}
+#loading-screen strong { font-size:clamp(18px,2vw,24px); font-weight:600; letter-spacing:-.025em }
+#loading-screen span { color:#635b62; font-size:14px }
+.loading-track { width:min(220px,70vw); height:4px; overflow:hidden; border-radius:4px; background:#f1dfe4 }
+.loading-track::before {
+  content:"";
+  display:block;
+  height:100%;
+  width:45%;
+  border-radius:inherit;
+  background:linear-gradient(90deg,#69001d 50%,#dfae3e);
+  animation:loading-slide 1.2s ease-in-out infinite alternate;
+}
+@keyframes loading-slide { to { transform:translateX(122%) } }
+@media(prefers-reduced-motion:reduce) {
+  .loading-track::before { animation:none; width:100% }
+}
+.loading-retry { position:absolute; bottom:8%; visibility:hidden; animation:show-loading 0s 12s forwards }
+@keyframes show-loading { to { visibility:visible } }
+#loading-screen.transition { visibility:hidden; animation:show-loading 0s .18s forwards }
 .topbar {
   height: 68px;
   background: #fff;
