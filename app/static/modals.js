@@ -27,6 +27,24 @@ function openDialog(view,title,content,onDismiss) {
   return dialog
 }
 
+export function openPolicy(view,page) {
+  const privacy=page==='privacy'
+  const content=privacy?`
+    <p>Public reports do not require an account. MESO receives the issue type, location, description and photo. Avoid names, faces, student numbers and contact details. Photo metadata may also identify you.</p>
+    <p>Anyone with your code can check the request status, type, general location, dates and resource availability. Tracking does not show your description, exact location notes, photos or internal remarks.</p>
+    <p>Secretary submissions are linked to the signed-in account. Contact MESO at EVSU Ormoc Campus about privacy concerns.</p>`:`
+    <p>Use this service for campus maintenance concerns. Describe the issue accurately and submit a relevant photo you have permission to share. Avoid duplicate or misleading reports.</p>
+    <p>MESO reviews each submission. Estimated dates may change with available materials and funding. For immediate danger, contact campus security or emergency services directly.</p>
+    <p>Keep your tracking code private. Anonymous reports cannot be retrieved by name or email.</p>`
+  const actions=`<div class="modal-actions policy-actions">
+    ${privacy?'<a href="#terms">Terms</a>':'<a href="#privacy">Privacy Notice</a>'}
+    <button class="primary" data-close>Close</button></div>`
+  openDialog(view,privacy?'Privacy Notice':'Terms',content+actions,()=>{
+    history.replaceState(null,'','#home')
+    view.querySelector(`.campus-footer a[href="#${page}"]`)?.focus()
+  })
+}
+
 export async function openAccount(view,title,content,message,clearAddress) {
   const dialog=openDialog(view,title,'<p role="status">Loading…</p>',()=>{
     clearAddress()

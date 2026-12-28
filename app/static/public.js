@@ -1,7 +1,7 @@
 import {api,esc,icon,field,form,select,photo,choices} from './ui.js'
 
-export function landing(content,home) {
-  if(home) return `<section class="campus-banner">
+export function landing() {
+  return `<section class="campus-banner">
     <p class="campus-name">Eastern Visayas State University – Ormoc Satellite Campus</p>
     <h1>Campus<br>maintenance</h1>
     <p>A better campus starts with your report.</p>
@@ -18,12 +18,7 @@ export function landing(content,home) {
   </section>
   <footer class="campus-footer"><span>EVSU Ormoc Campus</span>
     <nav aria-label="Policies"><a href="#privacy">Privacy Notice</a><a href="#terms">Terms</a></nav>
-  </footer>`;
-  return `<div class="auth-grid">
-    <section class="hero"><p class="eyebrow">EASTERN VISAYAS STATE UNIVERSITY – ORMOC SATELLITE CAMPUS</p>
-    <h1>Campus Maintenance<br>Request System</h1>
-    <p>Report a maintenance concern or check how work is progressing on campus.</p></section>
-    <section class="panel stack"><a href="#home">← Home</a>${content}</section></div>`
+  </footer>`
 }
 
 export async function issue(mine) {
@@ -60,22 +55,12 @@ export function receipt(code,mine) {
     <a href="#${mine?'requests':'track'}">${mine?'My requests':'Track Request'}</a>`
 }
 
-export async function publicPage(page,address) {
+export async function accountForm(page,address) {
   const email=field('Email address','email','email',`required autocomplete="email" value="${esc(address)}"`)
   const password=field('Password','password','password','required autocomplete="current-password"')
   const newPassword=name=>field('Password · at least 8 characters',name,'password','required minlength="8" autocomplete="new-password"')
   const code=field('Six-digit email code','code','text','required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"')
   switch(page) {
-    case 'privacy': return `<h2>Privacy Notice</h2>
-      <p>Public reports do not require an account. MESO receives the issue type, location, description and photo. Avoid names, faces, student numbers and contact details. Photo metadata may also identify you.</p>
-      <p>Anyone with your code can check the request status, type, general location, dates and resource availability. Tracking does not show your description, exact location notes, photos or internal remarks.</p>
-      <p>Secretary submissions are linked to the signed-in account. Contact MESO at EVSU Ormoc Campus about privacy concerns.</p>
-      <a href="#terms">Terms</a>`
-    case 'terms': return `<h2>Terms</h2>
-      <p>Use this service for campus maintenance concerns. Describe the issue accurately and submit a relevant photo you have permission to share. Avoid duplicate or misleading reports.</p>
-      <p>MESO reviews each submission. Estimated dates may change with available materials and funding. For immediate danger, contact campus security or emergency services directly.</p>
-      <p>Keep your tracking code private. Anonymous reports cannot be retrieved by name or email.</p>
-      <a href="#privacy">Privacy Notice</a>`
     case 'login': return form('login',email+password+'<a href="#forgot">Forgot password?</a>','Sign in')+
       '<nav><a href="#register">Department Secretary signup</a><a href="#verify">Verify email or resend code</a></nav>'
     case 'register': {

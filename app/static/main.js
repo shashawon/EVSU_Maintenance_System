@@ -1,6 +1,6 @@
 import {api,esc,signed,panel} from './ui.js'
-import {landing,publicPage,receipt} from './public.js'
-import {openReport,showStatus,openAccount} from './modals.js'
+import {landing,accountForm,receipt} from './public.js'
+import {openReport,showStatus,openAccount,openPolicy} from './modals.js'
 import {portal,shell,base} from './portal.js'
 
 const view=document.querySelector('#view')
@@ -51,18 +51,21 @@ async function render() {
   const [page,arg]=(location.hash.slice(1)||'home').split('/')
   const outside=publicRoutes.includes(page)
   const accountPage=Object.hasOwn(accountTitles,page)
-  const home=accountPage||['home','report','track'].includes(page)
   if(!accountPage) address=''
-  document.body.classList.toggle('homepage',home)
-  document.querySelector('#sign-in').hidden=!home||Boolean(signed())
+  document.body.classList.toggle('homepage',outside)
+  document.querySelector('#sign-in').hidden=!outside||Boolean(signed())
   document.querySelector('#portal').hidden=!signed()||!outside
+  if(page==='privacy'||page==='terms') {
+    if(!view.querySelector('.campus-banner')) view.innerHTML=landing()
+    view.querySelector('dialog')?.remove()
+    return openPolicy(view,page)
+  }
   view.innerHTML='<p role="status">Loading…</p>'
   const message=notice?`<p class="notice" role="status">${esc(notice)}</p>`:''
   notice=''
   try {
     let html
-    if(home) html=landing('',true)
-    else if(outside) html=landing(message+await publicPage(page,address),false)
+    if(outside) html=landing()
     else {
       if(!signed()) return go('login','Sign in to continue.')
       const account=await api('/accounts/me')
@@ -76,7 +79,7 @@ async function render() {
     view.querySelectorAll('[data-photo]').forEach(loadPhoto)
     window.scrollTo(0,0)
     if(accountPage) {
-      openAccount(view,accountTitles[page],publicPage(page,address),message,()=>{ address='' })
+      openAccount(view,accountTitles[page],accountForm(page,address),message,()=>{ address='' })
     }
     if(page==='report') openReport(view)
     if(page==='track') {

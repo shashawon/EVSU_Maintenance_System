@@ -206,6 +206,8 @@ body:has(.public-modal[open]) { overflow:hidden }
 }
 .modal-x:hover { background:#f7edf0 }
 .modal-actions { display:flex; justify-content:flex-end; gap:12px; margin-top:8px }
+.modal-actions.policy-actions { justify-content:space-between; align-items:center; border-top:1px solid var(--line); padding-top:16px }
+.policy-actions a { color:var(--wine); text-underline-offset:3px }
 .public-modal button:not(.modal-x) {
   display:flex;
   align-items:center;

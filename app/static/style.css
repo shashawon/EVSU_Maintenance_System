@@ -49,43 +49,6 @@ body {
   margin: auto;
   padding: 28px 4%;
 }
-.auth-grid {
-  display: grid;
-  grid-template-columns: 1fr 480px;
-  gap: 45px;
-  align-items: center;
-  min-height: 75vh;
-}
-.hero {
-  min-height: 520px;
-  border-radius: 20px;
-  padding: 55px;
-  color: white;
-  background:
-    linear-gradient(120deg, rgba(75, 20, 36, 0.72), rgba(125, 48, 68, 0.52)),
-    url("/static/assets/EVSU_background.png") center/cover no-repeat;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.hero h1 {
-  font-size: clamp(38px, 5vw, 64px);
-  line-height: 1.05;
-  margin: 12px 0;
-}
-.hero p {
-  max-width: 520px;
-  line-height: 1.7;
-}
-.eyebrow {
-  font-size: 11px;
-  letter-spacing: 2px;
-  font-weight: 800;
-  color: #b78b98;
-}
-.hero .eyebrow {
-  color: #f4cbd4;
-}
 .panel,
 .card,
 .table-wrap {
@@ -251,7 +214,7 @@ svg { width:19px; height:19px; flex:none }
 .sidebar strong { color:var(--maroon) }
 .secondary { background:white; border:1px solid var(--line); color:var(--maroon); padding:10px 14px; border-radius:9px; font-weight:700 }
 .secondary:hover { background:var(--cream); color:var(--maroon-dark) }
-.hero,.panel,.form,.form>*,.form label,input,select,textarea,.two>* { min-width:0 }
+.panel,.form,.form>*,.form label,input,select,textarea,.two>* { min-width:0 }
 .form { grid-template-columns:minmax(0,1fr) }
 .form input,.form select,.form textarea { font-weight:400; color:var(--ink); font-size:16px }
 textarea { resize:vertical; min-height:90px }
@@ -312,8 +275,6 @@ body:has(.photo-viewer[open]) { overflow:hidden }
   .issue-layout>.stack:first-child { display:contents }
   .issue-layout>.stack:first-child>.panel:nth-child(2) { order:1 }
 }
-.auth-grid .panel { align-self:start }
-.auth-grid .hero { position:sticky; top:96px }
 .form .two { grid-template-columns:repeat(2,minmax(0,1fr)) }
 .form [readonly] { font-family:monospace; font-size:14px }
 .app-layout .stack { grid-template-columns:minmax(0,1fr); gap:clamp(10px,1vw,16px) }
@@ -334,9 +295,7 @@ body:has(.photo-viewer[open]) { overflow:hidden }
   .app-layout .form [role=alert] { grid-column:1/-1; order:1 }
 }
 @media(max-width:1000px) {
-  .auth-grid,.app-layout { grid-template-columns:minmax(0,1fr); gap:18px; min-height:0 }
-  .hero { min-height:240px; padding:28px }
-  .auth-grid .hero { display:none }
+  .app-layout { grid-template-columns:minmax(0,1fr); gap:18px; min-height:0 }
   .sidebar { position:static; height:auto; padding:14px; max-height:none }
   .sidebar nav { display:flex; flex-wrap:wrap; margin:10px 0 }
   .sidebar .nav-btn { padding:9px; font-size:14px }
@@ -347,7 +306,5 @@ body:has(.photo-viewer[open]) { overflow:hidden }
   .container,.panel { padding:16px }
   .topbar { font-size:14px; padding:0 14px }
   .brand { gap:7px }
-  .hero h1 { font-size:32px }
-  .hero { padding:22px }
   .table-wrap td { padding:10px }
 }
