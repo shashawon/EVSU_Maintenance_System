@@ -1,0 +1,304 @@
+.homepage {
+  --wine:#69001d;
+  --gold:#dfae3e;
+  --edge:clamp(20px,3.8vw,86px);
+  --bar:clamp(58px,4.1vw,72px);
+  --control:clamp(46px,3.5vw,58px);
+  background:white;
+  font-family:"Segoe UI",Arial,sans-serif;
+}
+.homepage .topbar { height:var(--bar); padding:0 var(--edge); border:0 }
+.homepage .brand {
+  font-weight:600;
+  gap:1.25vw;
+  font-size:clamp(17px,1.32vw,23px);
+  letter-spacing:-.035em;
+  color:#201e20;
+}
+.homepage .seal { width:calc(var(--bar) * .72); height:auto; flex:none }
+.homepage .brand span { border-left:2px solid var(--gold); padding-left:1.25vw }
+.homepage .topbar a:not(.brand) {
+  color:var(--wine);
+  font-size:clamp(14px,1.05vw,18px);
+  font-weight:600;
+  text-decoration:none;
+  border-bottom:2px solid #ecdce0;
+  white-space:nowrap;
+}
+.homepage .topbar a:not(.brand)::after { content:" ↗" }
+.homepage .container {
+  max-width:none;
+  padding:0;
+  min-height:calc(100svh - var(--bar));
+  display:flex;
+  flex-direction:column;
+}
+.campus-banner {
+  flex:1;
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:center;
+  min-height:clamp(370px,31vw,600px);
+  padding:3vw 4.75vw;
+  color:white;
+  background:
+    linear-gradient(97deg,#62001cfa 0%,#570018ef 15%,#47001ac9 29%,#42001552 45%,transparent 59%),
+    linear-gradient(180deg,#155da63b,transparent 44%),
+    url("/static/assets/EVSU_background.png") center / cover no-repeat;
+  border-bottom:3px solid var(--gold);
+}
+.campus-name {
+  font-size:clamp(11px,.84vw,15px);
+  text-transform:uppercase;
+  letter-spacing:.16em;
+  font-weight:500;
+}
+.campus-name::after {
+  content:"";
+  display:block;
+  width:5.4em;
+  height:3px;
+  margin-top:1em;
+  background:var(--gold);
+}
+.campus-banner h1,.lookup h2 {
+  font-family:Georgia,"Times New Roman",serif;
+  font-weight:400;
+  letter-spacing:-.04em;
+}
+.campus-banner h1 {
+  font-size:clamp(56px,5.35vw,96px);
+  line-height:.91;
+  margin:.21em 0 .26em -.025em;
+}
+.campus-banner h1+p { font-size:clamp(16px,1.27vw,22px); font-weight:400 }
+.report-link,.lookup button {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  height:var(--control);
+  border-radius:8px;
+  font-size:clamp(16px,1.28vw,22px);
+  letter-spacing:-.025em;
+  font-weight:600;
+}
+.report-link {
+  width:min(100%,clamp(210px,17.5vw,295px));
+  justify-content:space-between;
+  padding:0 1.35em;
+  margin-top:1.25em;
+  text-decoration:none;
+  color:var(--wine);
+  background:white;
+}
+.report-link:hover { background:#fff3df }
+.report-link svg { width:1.25em; height:1.25em; stroke-width:2.5 }
+.lookup { padding:clamp(17px,1.45vw,26px) var(--edge) }
+.lookup form {
+  display:grid;
+  align-items:center;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  gap:10px;
+  max-width:1240px;
+  margin-inline:auto;
+}
+.lookup h2 {
+  font-size:clamp(24px,2.08vw,36px);
+  color:var(--wine);
+  padding-right:2.5vw;
+  border-right:2px solid var(--gold);
+  margin-right:1.9vw;
+}
+.lookup input {
+  height:var(--control);
+  border:1px solid #999;
+  border-radius:8px;
+  padding:0 .85em;
+  font-size:clamp(16px,1.2vw,20px);
+  width:100%;
+}
+.lookup input:focus { outline:2px solid var(--wine); outline-offset:2px }
+.lookup button { background:var(--wine); padding:0 1.4em; gap:.55em }
+.lookup button:hover { background:#4d0015 }
+.lookup button svg { width:1.1em; height:1.1em; stroke-width:2.7 }
+.lookup [role=alert] { grid-column:1/-1 }
+.campus-footer {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  background:var(--wine);
+  color:white;
+  padding:.9em var(--edge);
+  font-size:clamp(14px,1.05vw,18px);
+  font-weight:500;
+}
+.campus-footer nav { display:flex; gap:1.2em; font-size:.92em }
+.campus-footer a { color:inherit; text-decoration:none; font-weight:inherit }
+.campus-footer a:hover,.homepage .topbar a:not(.brand):hover { text-decoration:underline }
+@media(max-width:980px) {
+  .campus-banner {
+    background:linear-gradient(90deg,#580018f5,#530018af 52%,#40001236),
+      url("/static/assets/EVSU_background.png") center/cover;
+  }
+  .campus-name { max-width:44em }
+  .lookup form { grid-template-columns:minmax(0,1fr) auto }
+  .lookup h2 { grid-column:1/-1; border:0; padding:0; margin:0 }
+}
+@media(max-width:650px) {
+  .homepage { --edge:5vw; --bar:56px; --control:46px }
+  .homepage .seal { width:34px }
+  .homepage .brand { font-size:clamp(13px,3.45vw,17px); line-height:1.1; max-width:56% }
+  .homepage .brand span { padding-left:8px; max-width:12em }
+  .homepage .topbar a:not(.brand) { font-size:clamp(12px,3.15vw,15px) }
+  .campus-banner { min-height:320px; padding:32px var(--edge) }
+  .campus-name { font-size:10px; max-width:30em }
+  .campus-banner h1 { font-size:clamp(38px,11.8vw,58px); line-height:.95; margin:.32em 0 }
+  .campus-banner h1+p { font-size:16px; max-width:18em }
+  .report-link { width:min(100%,210px) }
+  .lookup form { grid-template-columns:minmax(0,1fr) }
+  .lookup h2 { font-size:clamp(21px,6vw,26px) }
+  .campus-footer { font-size:13px; flex-wrap:wrap; gap:8px }
+}
+
+body:has(.public-modal[open]) { overflow:hidden }
+.public-modal {
+  --wine:#69001d;
+  width:min(690px,94vw);
+  max-height:94dvh;
+  margin:auto;
+  border:0;
+  padding:clamp(18px,3vw,32px);
+  border-radius:16px;
+  box-shadow:0 14px 50px #0004;
+  color:#201e20;
+  line-height:1.35;
+  overscroll-behavior:contain;
+}
+.public-modal::backdrop { background:#100c165c; backdrop-filter:blur(2px) }
+.account-modal { width:min(460px,94vw) }
+.account-modal .modal-body h2 { font-size:clamp(23px,4vw,28px); line-height:1.18 }
+.account-modal .modal-body>p { color:#51494d; font-size:15px }
+.account-modal .notice:empty { display:none }
+.account-modal a { color:var(--wine); font-size:14px; text-underline-offset:3px }
+.account-modal .form a { justify-self:end; margin-top:-5px }
+.account-modal nav { display:grid; gap:12px; padding-top:16px; border-top:1px solid var(--line) }
+.account-modal nav,.account-modal .modal-body>a { text-align:center }
+.account-modal .form small { margin-top:-9px }
+.account-modal input[name=code] { letter-spacing:.25em; font-variant-numeric:tabular-nums }
+.account-modal :is(input,select):focus { outline:2px solid var(--wine); outline-offset:1px }
+.account-modal .form button { min-height:44px }
+.account-modal .form #resend { justify-self:end; min-height:0; padding:4px; background:none; border:none; color:var(--wine); font-size:14px; text-decoration:underline }
+.modal-body { display:grid; gap:16px; grid-template-columns:minmax(0,1fr) }
+.modal-body h2 { color:var(--wine); font-size:clamp(24px,3vw,32px); font-weight:600; padding-right:36px; letter-spacing:-.03em }
+.modal-x {
+  position:absolute;
+  right:12px;
+  top:12px;
+  background:none;
+  border:0;
+  display:grid;
+  place-items:center;
+  width:42px;
+  height:42px;
+  border-radius:50%;
+  color:#494449;
+}
+.modal-x:hover { background:#f7edf0 }
+.modal-actions { display:flex; justify-content:flex-end; gap:12px; margin-top:8px }
+.public-modal button:not(.modal-x) {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  font-weight:600;
+  padding:10px 18px;
+  min-width:98px;
+  border-radius:8px;
+}
+.public-modal .primary { background:var(--wine) }
+.public-modal .primary:hover { background:#500016 }
+.public-modal .secondary { border-color:#79747a; color:inherit }
+.modal-actions svg { width:19px; height:19px }
+.anonymous-note,.estimate,.issue-summary span,.tracking-summary {
+  display:flex;
+  align-items:center;
+  gap:12px;
+}
+.anonymous-note { font-size:14px; background:#fff5df; padding:10px 14px; border-radius:8px }
+.public-modal svg { flex:none }
+.anonymous-note svg,.estimate svg,.issue-summary svg { color:var(--wine); width:26px; height:26px }
+.public-modal .form label { font-size:15px; font-weight:600; gap:5px }
+.public-modal .form :is(select,input,textarea) { padding:8px 12px; border:1px solid #adaab0; border-radius:7px }
+.public-modal textarea { min-height:80px; resize:vertical }
+.photo-drop {
+  position:relative;
+  display:grid;
+  justify-items:center;
+  text-align:center;
+  gap:4px;
+  padding:14px;
+  border:1.5px dashed #999;
+  border-radius:9px;
+  color:var(--wine);
+  min-width:0;
+}
+.photo-drop input { position:absolute; inset:0; height:100%; opacity:0; cursor:pointer }
+.photo-drop small { color:#58565b; font-size:13px; font-weight:400 }
+.photo-drop:hover,.photo-drop:focus-within { background:#fff9ef; outline:2px solid var(--wine) }
+.tracking-summary { color:#66666d; font-size:18px; flex-wrap:wrap }
+.tracking-summary .status { padding:4px 14px; font-size:14px; font-weight:600 }
+.tracking-summary .in_progress { color:#094fbf; background:#dceaff }
+.issue-summary { display:flex; padding:22px 0; border-bottom:1px solid #d2d1d6 }
+.issue-summary span:first-child { padding-right:24px; font-weight:600; font-size:18px }
+.issue-summary span+span { padding-left:24px; border-left:1px solid #ccc }
+.tracking-steps { list-style:none; padding:0 12px; margin:20px 0 26px }
+.tracking-steps li {
+  position:relative;
+  display:grid;
+  grid-template-columns:26px 1fr auto;
+  gap:18px;
+  align-items:center;
+  font-weight:600;
+}
+.tracking-steps li+li { margin-top:16px }
+.tracking-steps li:not(:last-child)::before {
+  content:"";
+  position:absolute;
+  left:12px;
+  top:50%;
+  height:calc(100% + 16px);
+  width:2px;
+  background:#bbb;
+}
+.marker {
+  position:relative;
+  display:grid;
+  place-items:center;
+  width:26px;
+  height:26px;
+  border-radius:50%;
+  background:var(--wine);
+  color:white;
+}
+.marker svg { width:18px; stroke-width:3 }
+.current .marker { background:#0764e1; border:2px solid #0764e1; box-shadow:inset 0 0 0 3px white }
+.tracking-summary:has(.rejected) ~ .tracking-steps .current .marker { background:var(--wine); border:0; box-shadow:none }
+.tracking-steps .future { color:#727075 }
+.future .marker { background:white; border:2px solid #888 }
+.tracking-steps time { color:#504d51; font-weight:400 }
+.estimate { background:#fbf5ec; padding:15px 18px; border-radius:9px }
+.estimate time { margin-left:auto; font-weight:600; text-align:right }
+#result .modal-actions { margin-top:24px }
+@media(max-width:540px) {
+  .public-modal { font-size:15px }
+  .public-modal .form .two { grid-template-columns:1fr }
+  .modal-actions { gap:8px }
+  .public-modal button:not(.modal-x) { min-width:0; padding:11px 13px }
+  .issue-summary { flex-direction:column; gap:12px; padding:16px 0 }
+  .issue-summary span+span { padding:0; border:none }
+  .tracking-steps { padding:0 }
+  .tracking-steps li { gap:9px }
+  .tracking-steps time { font-size:13px }
+  .estimate { padding:12px; gap:8px }
+}

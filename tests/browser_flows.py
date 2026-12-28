@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import uvicorn
 from playwright.sync_api import sync_playwright, Error
+from sqlalchemy import create_engine
 
 from app.main import app
 from app.models import User
@@ -15,6 +16,10 @@ from test_requests import PHOTO, RequestFixture
 
 
 class BrowserFlows(RequestFixture):
+    def fixture_engine(self):
+        # Concurrent browser requests need independent SQLite connections.
+        return create_engine("sqlite:///" + (self.root / "browser.sqlite").as_posix())
+
     @patch("psycopg2.connect", side_effect=AssertionError("Browser tests require isolated SQLite"))
     def test_portals(self, postgres):
         password = "fixture-pass"
@@ -67,6 +72,15 @@ class BrowserFlows(RequestFixture):
         def fit():
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"), page.url)
 
+        def check_portal_widths():
+            original = page.viewport_size
+            for width in (320, 768, 1024, 1366, 1900):
+                page.set_viewport_size({"width": width, "height": 768})
+                fit()
+                self.assertTrue(page.evaluate("""() => [...document.querySelectorAll('.sidebar,.content')]
+                    .every(el => el.scrollWidth <= el.clientWidth)"""), width)
+            page.set_viewport_size(original)
+
         def upload():
             field("photo").set_input_files(dict(name=PHOTO[0], buffer=PHOTO[1], mimeType=PHOTO[2]))
 
@@ -76,7 +90,7 @@ class BrowserFlows(RequestFixture):
             field("location_details").fill("Room 22")
             field("description").fill("Tap leaking")
             upload()
-            page.locator("form .primary").click()
+            field("photo").locator("xpath=ancestor::form").locator(".primary").click()
             wait("Request submitted")
             fit()
             return page.locator("#code").input_value()
@@ -107,23 +121,30 @@ class BrowserFlows(RequestFixture):
         fit()
         click("Report an Issue")
         field("request_type").wait_for()
-        self.assertEqual(set(page.locator("form [name]").evaluate_all("els => els.map(el => el.name)")),
+        self.assertEqual(set(page.locator("dialog form [name]").evaluate_all("els => els.map(el => el.name)")),
                          {"request_type", "location_id", "location_details", "description", "photo"})
         code = report("other")
         click("Copy tracking code")
         wait("Copied")
         self.assertEqual(page.evaluate("navigator.clipboard.readText()"), code)
-        click("Track Request")
+        page.locator("dialog a[href='#track']").click()
+        page.wait_for_function("document.activeElement.id === 'tracking-code'")
+        page.locator(".campus-banner").wait_for()
         field("request_code").fill("bad")
-        click("Check status")
+        click("Track Request")
         page.locator("[role=alert]:not(:empty)").wait_for()
         field("request_code").fill(code)
-        click("Check status")
+        click("Track Request")
         wait("Unlisted location")
         self.assertNotIn("Room 22", page.locator("#result").inner_text())
-        click("← Home")
+        click("Close")
+        click("Secretary Sign In")
+        page.locator("dialog form[data-action=login]").wait_for()
+        page.keyboard.press("Escape")
+        page.wait_for_url(url + "#home")
         click("Secretary Sign In")
         click("Department Secretary signup")
+        page.locator("dialog form[data-action=register]").wait_for()
         email = "ana.cruz@evsu.edu.ph"
         field("full_name").fill("Ana Cruz")
         field("email").fill(email)
@@ -132,7 +153,7 @@ class BrowserFlows(RequestFixture):
         click("Register")
         wait("Verify email")
         field("code").fill(mail.call_args.args[2])
-        page.locator("form .primary").click()
+        page.locator("dialog form[data-action=verify] .primary").click()
         wait("Await administrator approval")
         login(email)
         wait("active account required")
@@ -145,6 +166,7 @@ class BrowserFlows(RequestFixture):
         saved("Activate")
         click("Campus management")
         wait("Predefined locations")
+        check_portal_widths()
         field("name").fill("Arts")
         saved("Add department")
         click("Personnel")
@@ -152,10 +174,16 @@ class BrowserFlows(RequestFixture):
         saved("Add person")
         field("full_name").fill("Chris")
         saved("Add person")
+        check_portal_widths()
         page.set_viewport_size({"width": 1366, "height": 900})
         click("Requests")
         click("#1 · Plumbing")
         page.locator(".photos img").wait_for()
+        page.locator(".photos button").first.click()
+        page.locator("dialog.photo-viewer img").wait_for()
+        page.keyboard.press("Escape")
+        page.locator("dialog.photo-viewer").wait_for(state="detached")
+        check_portal_widths()
         field("budget_status").select_option("unavailable")
         field("materials_status").select_option("partially_available")
         field("estimated_completion_date").fill("2030-05-20")
@@ -169,6 +197,7 @@ class BrowserFlows(RequestFixture):
         saved("Assign")
         saved("Assign")
         self.assertEqual(page.get_by_text("Remove", exact=True).count(), 2)
+        check_portal_widths()
         field("budget_status").select_option("available")
         field("materials_status").select_option("available")
         update("in_progress")
@@ -190,16 +219,29 @@ class BrowserFlows(RequestFixture):
         self.assertTrue(download.value.path().read_bytes().startswith(b"%PDF"))
         click("Sign out")
         wait("Secretary Sign In")
-        click("Track Request")
         field("request_code").fill(code)
-        click("Check status")
+        click("Track Request")
         page.locator("#result .completed").wait_for()
         tracked = page.locator("#result").inner_text()
         for private in ("Ben", "Chris", "Room 22", "Tap leaking", "Pipe replaced", "Waiting for supplies"):
             self.assertNotIn(private, tracked)
         self.assertNotIn(code, page.url)
-        login(email)
+        self.assertNotIn(code, tracked)
+        click("Close")
+        click("Secretary Sign In")
+        click("Forgot password?")
+        page.locator("dialog form[data-action=forgot-password] input").fill(email)
+        click("Send reset code")
+        page.locator("dialog form[data-action=reset-password]").wait_for()
+        self.assertEqual(field("email").input_value(), email)
+        field("code").fill(mail.call_args.args[2])
+        field("new_password").fill(password + "-changed")
+        page.locator("dialog form .primary").click()
+        wait("Password reset. Sign in again.")
+        field("password").fill(password + "-changed")
+        click("Sign in")
         wait("Recent requests")
+        check_portal_widths()
         click("My account")
         wait("Verified · Active")
         click("Submit request")
@@ -209,6 +251,8 @@ class BrowserFlows(RequestFixture):
         self.assertNotIn("#1 ·", page.locator("main").inner_text())
         click("#2 · Plumbing")
         wait("Progress timeline")
+        check_portal_widths()
+        self.assertFalse(page.locator('[data-action="assign"]').count())
         self.assertFalse(page.locator('[data-action="review"]').count())
         for route, expected in [("/requests/mine/1", 404), ("/requests/attachments/1", 404),
                                 ("/requests/admin", 403), ("/accounts", 403), ("/personnel", 403),

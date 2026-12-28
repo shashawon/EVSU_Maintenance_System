@@ -103,7 +103,16 @@ def track(data: Tracking, db: DB):
                      .where(Request.request_code == data.request_code)).one_or_none()
     if not row:
         raise HTTPException(404, "Request not found")
-    return summary(*row)
+    # Omit same-status activity such as assignments, progress notes and photos.
+    milestones = []
+    previous = "pending"
+    updates = select(RequestUpdate.status, RequestUpdate.created_at).where(
+        RequestUpdate.request_id == row[0].id).order_by(RequestUpdate.id)
+    for status, created_at in db.execute(updates):
+        if status != previous:
+            milestones.append(dict(status=status, created_at=created_at))
+            previous = status
+    return dict(summary(*row), milestones=milestones)
 
 
 def listing(db, owner_id, offset, limit):

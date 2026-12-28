@@ -104,7 +104,7 @@ def main() -> None:
                 Base.metadata.create_all(connection, checkfirst=False)
             with Session(connection) as session, session.begin():
                 seed_locations(session)
-                result = "skipped on rerun" if occupied else bootstrap_admin(session)
+                result = bootstrap_admin(session)
         print(f"V2 database ready, bootstrap admin {result}.")
     finally:
         engine.dispose()

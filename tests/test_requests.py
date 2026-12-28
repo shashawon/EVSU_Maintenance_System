@@ -36,8 +36,7 @@ class RequestFixture(unittest.TestCase):
                      patch("app.evidence.UPLOAD_DIR", self.root)):
             mock.start()
             self.addCleanup(mock.stop)
-        engine = create_engine("sqlite://", poolclass=StaticPool,
-                               connect_args={"check_same_thread": False})
+        engine = self.fixture_engine()
         self.addCleanup(engine.dispose)
 
         @event.listens_for(engine, "connect")
@@ -76,6 +75,10 @@ class RequestFixture(unittest.TestCase):
         self.addCleanup(app.dependency_overrides.pop, get_db)
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
+
+    def fixture_engine(self):
+        return create_engine("sqlite://", poolclass=StaticPool,
+                             connect_args={"check_same_thread": False})
 
     def clean_photos(self):
         for path in self.root.iterdir():
@@ -119,7 +122,10 @@ class RequestTests(RequestFixture):
         result = self.track(code).json()
         self.assertEqual(set(result), {"status", "request_type", "location", "created_at",
                                       "budget_status", "materials_status",
-                                      "estimated_completion_date", "completed_at"})
+                                      "estimated_completion_date", "completed_at", "milestones"})
+        self.assertEqual(len(result["milestones"]), 1)
+        self.assertEqual(set(result["milestones"][0]), {"status", "created_at"})
+        self.assertEqual(result["milestones"][0]["status"], "approved")
         self.assertEqual(result["location"], "Unlisted location")
         self.assertEqual(result["status"], "approved")
         self.assertEqual(self.track(code[:-1]).status_code, 422)

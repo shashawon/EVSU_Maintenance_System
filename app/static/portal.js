@@ -1,5 +1,5 @@
 import {api,esc,icon,field,form,select,photo,status,label,stamp,panel,table,stats} from './ui.js'
-import {overview,issue} from './public.js'
+import {issue} from './public.js'
 
 const adminPages={dashboard:'Dashboard',requests:'Requests',history:'History',personnel:'Personnel',accounts:'Accounts',campus:'Campus management',reports:'Reports'}
 const ownPages={dashboard:'Dashboard',submit:'Submit request',requests:'My requests',profile:'My account'}
@@ -50,8 +50,8 @@ function review(r) {
     '<div class="two">'+select('Budget','budget_status',options(resources),r.budget_status)+
     select('Materials','materials_status',options([...resources,'partially_available']),r.materials_status)+'</div>'+
     field('Estimated completion','estimated_completion_date','date',`value="${r.estimated_completion_date||''}"`)+
-    '<label>Internal progress remarks<textarea name="remarks"></textarea></label>'
-  return panel('<h2>Review and update</h2>'+form('review',controls,'Save update'))
+    '<label>Internal remarks<textarea name="remarks" placeholder="Add a progress note or explain a change"></textarea></label>'
+  return panel(`<h2>${icon('clipboard-list')} Review and update</h2>`+form('review',controls,'Save update'))
 }
 
 async function assignments(r) {
@@ -60,29 +60,72 @@ async function assignments(r) {
   const assigned=people.filter(p=>r.personnel_ids.includes(p.id)).map(p=>
     `<div class="row">${esc(p.full_name)}${p.is_active?'':' (inactive)'}
     ${closed(r)?'':form('remove/'+p.id,'','Remove')}</div>`).join('')
-  let body='<h2>Assigned personnel</h2>'+(assigned||'<p>No personnel assigned.</p>')
+  let body=`<h2>${icon('users')} Assigned personnel</h2>`+(assigned||'<p class="muted">No personnel assigned.</p>')
   if(!closed(r) && r.status!=='pending') {
     body+=available.length?form('assign',select('Available personnel','personnel_id',available.map(p=>[p.id,p.full_name])),'Assign'):
       '<p>No other active personnel available.</p>'
-    body+=form('progress',field('Progress remarks','remarks')+photo,'Add progress photo')
   }
   return panel(body)
 }
 
+function requestSummary(r,admin) {
+  const source=admin ? (r.submitted_by?'Department submission':'Anonymous report') : 'Your submission'
+  const estimate=r.estimated_completion_date
+    ? new Date(r.estimated_completion_date).toLocaleDateString('en-PH',{dateStyle:'medium',timeZone:'Asia/Manila'})
+    : 'Not set'
+  const photos=r.attachments.map(a=>`<figure>
+    <button type="button" disabled data-photo="${a.id}">Loading…</button>
+    <figcaption>${a.attachment_type==='initial'?'Original report':'Progress'}<br>${stamp(a.created_at)}</figcaption>
+  </figure>`).join('')
+  return panel(`<div class="row issue-heading"><h2>${esc(r.request_type)}</h2>${status(r.status)}</div>
+    <small>${source} · Submitted ${stamp(r.created_at)}</small>
+    <div class="issue-place">${icon('map-pin')}<div><strong>${esc(r.location)}</strong>
+      <p>${esc(r.location_details)}</p></div></div>
+    <div><h3>Description</h3><p class="issue-text">${esc(r.description)}</p></div>
+    <dl class="issue-facts">
+      <div><dt>Budget</dt><dd>${label(r.budget_status)}</dd></div>
+      <div><dt>Materials</dt><dd>${label(r.materials_status)}</dd></div>
+      ${r.status==='rejected'?'':`<div><dt>Estimated completion</dt><dd>${estimate}</dd></div>`}
+      ${r.completed_at?`<div><dt>Completed</dt><dd>${stamp(r.completed_at)}</dd></div>`:''}
+    </dl>
+    <div><h3>Photos (${r.attachments.length})</h3><div class="photos">${photos||'No photos attached.'}</div></div>`)
+}
+
+function progressTimeline(r,admin) {
+  const events=[{status:'pending',created_at:r.created_at},...r.history]
+  const items=events.map((h,i)=>{
+    const changed=i===0||events[i-1].status!==h.status
+    if(!admin&&!changed) return ''
+    const title=i===0?'Report received':changed?label(h.status):'Progress update'
+    const notes=(h.remarks||'').split('\n').map(line=>{
+      if(changed && i && line===`Status: ${events[i-1].status} -> ${h.status}`) return ''
+      const match=line.match(/^(budget_status|materials_status|estimated_completion_date): (\S+) -> (\S+)$/)
+      return match?`${label(match[1].replace('_status',''))}: ${label(match[2])} → ${label(match[3])}`:esc(line)
+    }).join('\n').trim()
+    return `<li><div class="row"><strong>${title}</strong><small>${stamp(h.created_at)}</small></div>
+      ${notes?`<p class="issue-text">${notes}</p>`:''}</li>`
+  })
+  return panel(`<h2>${icon('history')} Progress timeline</h2><ol class="issue-events">${items.reverse().join('')}</ol>`)
+}
+
 async function detail(user,id) {
   const r=await api(base(user)+'/'+id)
-  const photos=r.attachments.map(a=>`<a data-photo="${a.id}" target="_blank" rel="noopener">Loading ${a.attachment_type} photo…</a>`).join('')
-  let body=`<a href="#${isAdmin(user)&&closed(r)?'history':'requests'}">← Back to requests</a>`+
-    panel(`<small>Request #${id}${isAdmin(user)?(r.submitted_by?' · Department submission':' · Anonymous'):''}</small>
-      ${overview(r)}<strong>${esc(r.location_details)}</strong><p>${esc(r.description)}</p>
-      <div class="photos">${photos||'No photos attached.'}</div>`)
-  if(isAdmin(user)) {
-    if(!closed(r)) body+=review(r)
-    if(r.status!=='pending') body+=await assignments(r)
+  const admin=isAdmin(user)
+  const history=admin&&closed(r)
+  let actions=''
+  if(admin&&!closed(r)) actions+=review(r)
+  if(admin&&!['pending','rejected'].includes(r.status)) {
+    actions+=await assignments(r)
+    if(!closed(r)) actions+=panel(`<h2>${icon('camera')} Progress photo</h2>`+
+      form('progress',field('Progress remarks','remarks')+photo,'Add progress photo'))
   }
-  return body+panel('<h2>Progress timeline</h2>'+
-    [{status:'pending',created_at:r.created_at},...r.history].map(h=>
-      `<div class="timeline">${status(h.status)} <small>${stamp(h.created_at)}</small><p>${esc(h.remarks)}</p></div>`).join(''))
+  const timeline=progressTimeline(r,admin)
+  return `<div class="row issue-nav"><a href="#${history?'history':'requests'}">← Back to ${history?'history':'requests'}</a>
+      <strong>Request #${r.id}</strong></div>
+    <div class="issue-layout">
+      <div class="stack">${requestSummary(r,admin)}${actions?timeline:''}</div>
+      <div class="stack">${actions||timeline}</div>
+    </div>`
 }
 
 const toggle=(path,item)=>form(`toggle/${path}/${item.id}/${!item.is_active}`,'',item.is_active?'Deactivate':'Activate')

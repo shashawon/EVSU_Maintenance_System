@@ -1,9 +1,14 @@
 import {api,esc,signed,panel} from './ui.js'
-import {landing,publicPage,overview,receipt} from './public.js'
+import {landing,publicPage,receipt} from './public.js'
+import {openReport,showStatus,openAccount} from './modals.js'
 import {portal,shell,base} from './portal.js'
 
 const view=document.querySelector('#view')
-const publicRoutes=['home','login','report','track','register','verify','forgot','reset']
+const accountTitles={
+  login:'Secretary Sign In', register:'Department Secretary signup',
+  verify:'Verify email', forgot:'Forgot password?', reset:'Reset password'
+}
+const publicRoutes=['home','report','track','privacy','terms',...Object.keys(accountTitles)]
 let version=0,user,address='',notice=''
 const urls=[]
 function go(path,message='') {
@@ -16,12 +21,27 @@ async function loadPhoto(link) {
   try {
     const file=await api('/requests/attachments/'+link.dataset.photo,'GET',null,true)
     if(!link.isConnected) return
-    link.href=URL.createObjectURL(file)
-    urls.push(link.href)
+    const url=URL.createObjectURL(file)
+    urls.push(url)
     const img=new Image()
-    img.alt='View supporting photo'
-    img.src=link.href
+    const caption=link.nextElementSibling.innerText.replace('\n',' · ')
+    img.alt='Enlarge photo · '+caption
+    img.src=url
+    await img.decode()
+    if(!link.isConnected) return
     link.replaceChildren(img)
+    link.disabled=false
+    link.onclick=()=>{
+      const dialog=document.createElement('dialog')
+      dialog.className='photo-viewer'
+      dialog.setAttribute('aria-label','Photo preview')
+      dialog.innerHTML=`<div class="row">${esc(caption)}<button class="secondary">Close</button></div>`
+      dialog.append(img.cloneNode())
+      view.append(dialog)
+      dialog.querySelector('button').onclick=()=>dialog.close()
+      dialog.onclose=()=>dialog.remove()
+      dialog.showModal()
+    }
   } catch { link.textContent='Photo unavailable' }
 }
 
@@ -30,13 +50,19 @@ async function render() {
   urls.splice(0).forEach(url=>URL.revokeObjectURL(url))
   const [page,arg]=(location.hash.slice(1)||'home').split('/')
   const outside=publicRoutes.includes(page)
+  const accountPage=Object.hasOwn(accountTitles,page)
+  const home=accountPage||['home','report','track'].includes(page)
+  if(!accountPage) address=''
+  document.body.classList.toggle('homepage',home)
+  document.querySelector('#sign-in').hidden=!home||Boolean(signed())
   document.querySelector('#portal').hidden=!signed()||!outside
   view.innerHTML='<p role="status">Loading…</p>'
   const message=notice?`<p class="notice" role="status">${esc(notice)}</p>`:''
   notice=''
   try {
     let html
-    if(outside) html=landing(message+await publicPage(page,address),page==='home')
+    if(home) html=landing('',true)
+    else if(outside) html=landing(message+await publicPage(page,address),false)
     else {
       if(!signed()) return go('login','Sign in to continue.')
       const account=await api('/accounts/me')
@@ -49,11 +75,26 @@ async function render() {
     window.lucide?.createIcons()
     view.querySelectorAll('[data-photo]').forEach(loadPhoto)
     window.scrollTo(0,0)
+    if(accountPage) {
+      openAccount(view,accountTitles[page],publicPage(page,address),message,()=>{ address='' })
+    }
+    if(page==='report') openReport(view)
+    if(page==='track') {
+      const input=view.querySelector('#tracking-code')
+      input.focus({preventScroll:true})
+      input.scrollIntoView({block:'nearest'})
+    }
   } catch(error) {
     if(turn===version) view.innerHTML=panel(`<div role="alert">${esc(error.message)}</div>
       <button class="primary" id="retry">Retry</button><a href="#home">Home</a>`)
   }
 }
+
+view.addEventListener('input',e=>{
+  if(e.target.name==='request_code') {
+    e.target.form.querySelector('[role=alert]').textContent=''
+  }
+})
 
 view.addEventListener('change',e=>{
   if(e.target.name==='status') {
@@ -64,6 +105,9 @@ view.addEventListener('change',e=>{
 })
 
 view.addEventListener('click',async e=>{
+  if(e.target.closest('.account-modal a')) {
+    address=view.querySelector('.account-modal [name=email]')?.value.trim() || ''
+  }
   const button=e.target.closest('button')
   if(!button) return
   switch(button.id) {
@@ -85,7 +129,9 @@ view.addEventListener('click',async e=>{
       if(!email.reportValidity()) return
       const feedback=button.form.querySelector('[role=alert]')
       button.disabled=true
-      try { feedback.textContent=(await api('/auth/resend','POST',{email:email.value})).message }
+      const confirmation=button.form.querySelector('[role=status]')
+      feedback.textContent=confirmation.textContent=''
+      try { confirmation.textContent=(await api('/auth/resend','POST',{email:email.value})).message }
       catch(error) { feedback.textContent=error.message }
       finally { button.disabled=false }
     }
@@ -97,7 +143,8 @@ view.addEventListener('submit',async e=>{
   const f=e.target
   const button=f.querySelector('.primary')
   if(button.disabled) return
-  const old=button.textContent
+  const caption=button.querySelector('span') || button
+  const old=caption.textContent
   const errorBox=f.querySelector('[role=alert]')
   errorBox.textContent=''
   const data=new FormData(f)
@@ -105,7 +152,7 @@ view.addEventListener('submit',async e=>{
   const [action,path,id,active]=f.dataset.action.split('/')
   const detail=baseForDetail()
   button.disabled=true
-  button.textContent='Working…'
+  caption.textContent='Working…'
   try {
     if(fields.photo?.size>5242880) throw Error('Choose a photo no larger than 5 MiB.')
     switch(action) {
@@ -113,14 +160,27 @@ view.addEventListener('submit',async e=>{
       case 'public': {
         if(fields.location_id==='other') data.delete('location_id')
         const result=await api('/requests/'+action,'POST',data)
-        if(f.isConnected) f.parentElement.innerHTML=receipt(result.request_code,action==='mine')
+        if(!f.isConnected) return
+        const container=f.parentElement
+        container.innerHTML=receipt(result.request_code,action==='mine')
+        if(action==='public') {
+          container.querySelector('h2').id='modal-title'
+          container.querySelector('#code').focus()
+          container.closest('dialog').scrollTop=0
+        }
         return
       }
       case 'track': {
-        const output=document.querySelector('#result')
-        output.replaceChildren()
-        const result=await api('/requests/track','POST',{request_code:fields.request_code.trim().toUpperCase()})
-        output.innerHTML=overview(result)
+        const code=fields.request_code.trim().toUpperCase()
+        if(!/^WRF-[0-9A-F]{32}$/.test(code)) throw Error('Enter the full tracking code, including WRF- and all 32 characters.')
+        const input=f.elements.request_code
+        input.readOnly=true
+        try {
+          const result=await api('/requests/track','POST',{request_code:code})
+          if(!f.isConnected) return
+          input.value=''
+          showStatus(view,result,code)
+        } finally { input.readOnly=false }
         return
       }
       case 'login': {
@@ -168,8 +228,11 @@ view.addEventListener('submit',async e=>{
       }
     }
     if(f.isConnected) go(location.hash.slice(1),'Changes saved.')
-  } catch(error) { errorBox.textContent=error.message }
-  finally { button.disabled=false; button.textContent=old }
+  } catch(error) {
+    errorBox.textContent=error.message
+    errorBox.scrollIntoView({block:'nearest'})
+  }
+  finally { button.disabled=false; caption.textContent=old }
 })
 
 function baseForDetail() {
