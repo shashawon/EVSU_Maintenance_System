@@ -121,7 +121,9 @@ async function detail(user,id) {
   }
   const timeline=progressTimeline(r,admin)
   return `<div class="row issue-nav"><a href="#${history?'history':'requests'}">← Back to ${history?'history':'requests'}</a>
-      <strong>Request #${r.id}</strong></div>
+      <div class="row"><strong>Request #${r.id}</strong>
+      ${admin&&['approved','in_progress','on_hold','completed'].includes(r.status)?
+        `<button class="secondary wrf-open" data-wrf="${r.id}">${icon('file-text')}Generate WRF</button>`:''}</div></div>
     <div class="issue-layout">
       <div class="stack">${requestSummary(r,admin)}${actions?timeline:''}</div>
       <div class="stack">${actions||timeline}</div>

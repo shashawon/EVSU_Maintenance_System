@@ -136,6 +136,31 @@ Completed and rejected requests are closed. Only completion sets the actual time
 Pass null for `estimated_completion_date` to clear an estimate. Admin remarks
 stay internal. Owners can see the status timeline and photos.
 
+## Work Request Form
+
+As Maintenance Secretary, open an approved, in-progress, on-hold or completed
+request under Requests or History. Choose **Generate WRF** beside the request
+number. Verify the location, description and print names, especially for
+anonymous submissions. The Office Head starts blank. Printed names are
+defaults only and do not signify approval.
+
+Edit the shaded fields and checklist. The headcount starts at the number
+assigned and can be adjusted independently. Partial or unassessed materials
+leave both boxes empty. A finish date on unfinished work is labeled estimated.
+If the form exceeds A4, shorten entries or explicitly select **List checked
+personnel only**. Uncheck it to see the full roster again. The print and
+download actions remain disabled while the form is too long.
+
+**Print** opens the browser print dialog for the form alone. **Download PDF**
+uses the same Chromium setup as the monthly report. The filename uses the
+numeric request ID and generation date in Manila. Closing the form discards
+the edits. No PDF or edits are saved to the application database or uploads.
+
+Optional local configuration overrides the supplied template defaults through
+`V2_WRF_RECOMMENDING`, `V2_WRF_APPROVER`, `V2_WRF_OFFICE_TITLE`,
+`V2_WRF_RECOMMENDING_TITLE` and `V2_WRF_APPROVER_TITLE`. Restart the app after
+changing these settings.
+
 ## Monthly reports
 
 Maintenance Secretaries can use the following endpoints with a bearer token.

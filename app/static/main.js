@@ -2,6 +2,7 @@ import {api,esc,signed,panel} from './ui.js'
 import {landing,accountForm,receipt} from './public.js'
 import {openReport,showStatus,openAccount,openPolicy} from './modals.js'
 import {portal,shell,base} from './portal.js'
+import {openWRF} from './wrf.js'
 
 const view=document.querySelector('#view')
 const loading=document.querySelector('#loading-screen')
@@ -140,6 +141,7 @@ view.addEventListener('click',async e=>{
   }
   const button=e.target.closest('button')
   if(!button) return
+  if(button.dataset.wrf) return openWRF(view,button)
   switch(button.id) {
     case 'retry': return render()
     case 'logout':

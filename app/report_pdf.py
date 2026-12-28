@@ -28,7 +28,10 @@ def render_report(entries, month, year, prepared_by):
 
 
 def build_monthly_pdf(entries, month, year, prepared_by):
-    html = render_report(entries, month, year, prepared_by)
+    return render_pdf(render_report(entries, month, year, prepared_by))
+
+
+def render_pdf(html, *, single_page=False):
     try:
         with sync_playwright() as playwright:
             try:
@@ -39,7 +42,17 @@ def build_monthly_pdf(entries, month, year, prepared_by):
                 browser = playwright.chromium.launch(channel="chrome")
             try:
                 page = browser.new_page()
+                if single_page:
+                    page.route("**/*", lambda route: route.abort())
+                    page.emulate_media(media="print")
                 page.set_content(html, wait_until="load")
+                if single_page:
+                    if not page.locator("header img").evaluate("img => img.naturalWidth > 0"):
+                        raise HTTPException(503, "Unable to load the institutional letterhead.")
+                    if page.locator("main").evaluate(
+                        "el => el.offsetHeight > 1121 || el.scrollWidth > el.clientWidth"
+                    ):
+                        raise HTTPException(422, "The form exceeds one A4 page. Shorten entries or list checked personnel only.")
                 return page.pdf(print_background=True, prefer_css_page_size=True)
             finally:
                 browser.close()

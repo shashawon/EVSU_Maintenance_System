@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import accounts, auth, directory, reports, requests
+from app import accounts, auth, directory, reports, requests, wrf
 
 app = FastAPI(title="EVSU Maintenance System V2", version="2.0.0")
 app.include_router(auth.router)
@@ -15,6 +15,7 @@ app.include_router(accounts.router)
 app.include_router(requests.router)
 app.include_router(directory.router)
 app.include_router(reports.router)
+app.include_router(wrf.router)
 app.get("/locations", tags=["Locations"])(requests.active_locations)
 static = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=static), name="static")

@@ -1,5 +1,6 @@
 """Run explicitly with unittest discover -s tests -p browser_flows.py."""
 
+import re
 import socket
 import threading
 import time
@@ -10,7 +11,7 @@ from playwright.sync_api import sync_playwright, Error
 from sqlalchemy import create_engine
 
 from app.main import app
-from app.models import User
+from app.models import Assignment, Personnel, User
 from app.security import hash_password
 from test_requests import PHOTO, RequestFixture
 
@@ -20,8 +21,21 @@ class BrowserFlows(RequestFixture):
         # Concurrent browser requests need independent SQLite connections.
         return create_engine("sqlite:///" + (self.root / "browser.sqlite").as_posix())
 
+    def test_portals(self):
+        self.run_browser(self.exercise)
+
+    def test_wrf(self):
+        self.assertEqual(self.submit(location_id=1).status_code, 201)
+        self.assertEqual(self.change(status="approved", estimated_completion_date="2030-01-02",
+                                     materials_status="partially_available").status_code, 200)
+        self.db.add_all([Personnel(full_name=f"Fixture Person {n}") for n in range(12)])
+        self.db.flush()
+        self.db.add(Assignment(request_id=1, personnel_id=1))
+        self.db.commit()
+        self.run_browser(self.exercise_wrf)
+
     @patch("psycopg2.connect", side_effect=AssertionError("Browser tests require isolated SQLite"))
-    def test_portals(self, postgres):
+    def run_browser(self, exercise, postgres):
         password = "fixture-pass"
         for user in self.db.query(User):
             user.password_hash = hash_password(password)
@@ -47,7 +61,7 @@ class BrowserFlows(RequestFixture):
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
                 try:
-                    self.exercise(page, f"http://127.0.0.1:{sock.getsockname()[1]}/", mail, password)
+                    exercise(page, f"http://127.0.0.1:{sock.getsockname()[1]}/", mail, password)
                     self.assertEqual(errors, [])
                     postgres.assert_not_called()
                 except Exception:
@@ -58,6 +72,79 @@ class BrowserFlows(RequestFixture):
             finally:
                 server.should_exit = True
                 thread.join(5)
+
+    def exercise_wrf(self, page, url, mail, password):
+        page.goto(url + "#login")
+        page.locator("[name=email]").fill("user0@evsu.edu.ph")
+        page.locator("[name=password]").fill(password)
+        page.locator("dialog form .primary").click()
+        page.locator("a[href='#detail/1']").click()
+        trigger = page.locator("[data-wrf]")
+        trigger.click()
+        modal = page.get_by_role("dialog", name="Work Request Form")
+        frame = modal.frame_locator("iframe")
+        frame.locator(".estimated").wait_for()
+        self.assertTrue(frame.locator("header img").evaluate("img => img.naturalWidth > 0"))
+        self.assertEqual(frame.locator(".person").count(), 12)
+        self.assertEqual(frame.locator(".person input:checked").count(), 1)
+        self.assertEqual(frame.locator(".materials input:checked").count(), 0)
+        self.assertTrue(frame.locator(".types input:checked").evaluate(
+            "box => getComputedStyle(box,'::after').borderRightStyle==='solid'"))
+        desc = frame.locator("[name=description]")
+        desc.fill("long text " * 400)
+        modal.get_by_text("This form exceeds", exact=False).wait_for()
+        self.assertTrue(modal.locator("[data-pdf]").is_disabled())
+        desc.fill("Document only <text>")
+        frame.locator("[name=duration]").fill("2 hours")
+        frame.locator("[name=date_start]").fill("2029-12-30")
+        frame.locator("[name=time_start]").fill("08:30")
+        frame.locator("[name=personnel_needed]").fill("3")
+        frame.locator(".person input").nth(1).check()
+        frame.locator(".materials input").first.check()
+        frame.locator("[name=requested_by]").fill("Fixture Head")
+        self.assertEqual(modal.locator("[role=alert]").inner_text(), "")
+        page.emulate_media(media="print")
+        self.assertEqual(frame.locator("input:checked").count(), 4)
+        self.assertTrue(frame.locator("input:checked").evaluate_all(
+            "boxes => boxes.every(box => getComputedStyle(box,'::after').borderRightStyle==='solid')"))
+        self.assertEqual(frame.locator("textarea:visible").count(), 0)
+        self.assertIn("Document only <text>", frame.locator("main").inner_text())
+        self.assertTrue(frame.locator("main").evaluate("el => el.offsetHeight <= 1121"))
+        page.emulate_media(media="screen")
+        modal.locator("iframe").evaluate("""frame => frame.contentWindow.addEventListener(
+            'beforeprint', () => frame.dataset.beforeprint='yes')""")
+        modal.locator("[data-print]").click()
+        modal.locator("iframe[data-beforeprint=yes]").wait_for()
+        with page.expect_response("**/wrf.pdf", timeout=90000) as response:
+            with page.expect_download(timeout=90000) as event:
+                modal.locator("[data-pdf]").click()
+        sent = response.value.request.post_data_json
+        self.assertEqual(sent["personnel"], [1, 2])
+        self.assertEqual(sent["personnel_needed"], 3)
+        self.assertEqual(sent["description"], "Document only <text>")
+        self.assertEqual(sent["materials"], "available")
+        self.assertEqual(sent["requested_by"], "Fixture Head")
+        self.assertEqual(sent["time_start"], "08:30")
+        pdf = event.value.path().read_bytes()
+        self.assertRegex(event.value.suggested_filename, r"^WRF-001-\d{4}-\d{2}-\d{2}\.pdf$")
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        self.assertEqual(len(re.findall(rb"/Type\s*/Page\b", pdf)), 1)
+        self.assertRegex(pdf, rb"/MediaBox\s*\[0 0 59[45]\S* 84[12]\S*\]")
+        self.assertIn(b"/Subtype /Image", pdf)
+        modal.get_by_text("Cancel").click()
+        trigger.click()
+        self.assertEqual(desc.input_value(), "Leaking pipe")
+        modal.locator("footer input").check()
+        self.assertEqual(frame.locator(".person:visible").count(), 1)
+        modal.locator("footer input").uncheck()
+        self.assertEqual(frame.locator(".person:visible").count(), 12)
+        page.set_viewport_size({"width": 375, "height": 812})
+        self.assertTrue(modal.evaluate("el => el.scrollWidth <= el.clientWidth"))
+        desc.fill("Discard me")
+        page.once("dialog", lambda prompt: prompt.accept())
+        desc.press("Escape")
+        modal.wait_for(state="detached")
+        self.assertTrue(trigger.evaluate("el => document.activeElement === el"))
 
     def exercise(self, page, url, mail, password):
         def click(text):
@@ -208,6 +295,7 @@ class BrowserFlows(RequestFixture):
         click("Requests")
         click("#1 · Plumbing")
         page.locator(".photos img").wait_for()
+        self.assertEqual(page.locator("[data-wrf]").count(), 0)
         page.locator(".photos button").first.click()
         page.locator("dialog.photo-viewer img").wait_for()
         page.keyboard.press("Escape")
@@ -243,8 +331,10 @@ class BrowserFlows(RequestFixture):
         wait("Ben, Chris")
         wait("Anonymous")
         self.assertNotIn("Tap leaking", page.locator("main").inner_text())
-        with page.expect_download(timeout=30000) as download:
-            click("Download MAR PDF")
+        with page.expect_download(timeout=90000) as download:
+            with page.expect_response("**/reports/monthly.pdf?*", timeout=90000) as monthly:
+                click("Download MAR PDF")
+            self.assertEqual(monthly.value.status, 200)
         self.assertTrue(download.value.path().read_bytes().startswith(b"%PDF"))
         click("Sign out")
         wait("Secretary Sign In")
@@ -283,6 +373,7 @@ class BrowserFlows(RequestFixture):
         check_portal_widths()
         self.assertFalse(page.locator('[data-action="assign"]').count())
         self.assertFalse(page.locator('[data-action="review"]').count())
+        self.assertEqual(page.locator("[data-wrf]").count(), 0)
         for route, expected in [("/requests/mine/1", 404), ("/requests/attachments/1", 404),
                                 ("/requests/admin", 403), ("/accounts", 403), ("/personnel", 403),
                                 ("/reports/monthly.pdf?month=1&year=2026", 403)]:

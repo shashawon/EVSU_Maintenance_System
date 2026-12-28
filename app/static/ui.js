@@ -37,6 +37,11 @@ export async function api(path,method='GET',data,blob=false) {
   let response
   try { response=await fetch(path,{method,headers,body,cache:'no-store'}) }
   catch { throw Error('Connection failed. Check your network and try again.') }
+  if (response.ok && blob==='download') {
+    const disposition=response.headers.get('Content-Disposition') || ''
+    const filename=disposition.match(/filename="([^"]+)"/)?.[1]
+    return {file:await response.blob(),filename}
+  }
   if (response.ok && blob) return response.blob()
   const result=await response.json().catch(()=>({}))
   if (!response.ok) {
